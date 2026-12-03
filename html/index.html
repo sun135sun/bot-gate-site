@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<!-- 必須是 head 第一個 script,且同步載入 -->
+<script src="/gate-assets/home-guard.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>範例網站|首頁</title>
+<style>
+  :root { --bg:#f4f1ea; --card:#fffdf8; --ink:#1f1d1a; --muted:#6d675d; --line:#e3ddd1; --accent:#2f6f5e; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#15140f; --card:#1f1d18; --ink:#efe9dd; --muted:#a39b8c; --line:#34302a; --accent:#6bc0a5; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:16px/1.7 "Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif; }
+  header { max-width:960px; margin:0 auto; padding:20px 16px; display:flex; align-items:center; gap:10px; font-weight:600; }
+  header i { width:18px; height:18px; border-radius:6px; background:var(--accent); transform:rotate(45deg) scale(.8); }
+  .hero { max-width:960px; margin:0 auto; padding:56px 16px 32px; }
+  .hero h1 { font-size:clamp(28px,5vw,44px); line-height:1.25; margin:0 0 12px; }
+  .hero p { color:var(--muted); max-width:560px; margin:0; }
+  .grid { max-width:960px; margin:0 auto; padding:16px; display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); }
+  .grid article { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px; }
+  .grid h2 { font-size:17px; margin:0 0 6px; }
+  .grid p { margin:0; color:var(--muted); font-size:15px; }
+  footer { max-width:960px; margin:0 auto; padding:40px 16px; color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<header><i></i>範例網站</header>
+<section class="hero">
+  <h1>歡迎來到首頁</h1>
+  <p>你已通過轉頁檢查。這個頁面受 OpenResty 保護,沒有有效通行 cookie 的請求都會先被導到轉頁。</p>
+</section>
+<section class="grid">
+  <article><h2>最新消息</h2><p>把你的內容放在這裡。</p></article>
+  <article><h2>熱門商品</h2><p>首頁與其他頁面都在同一層保護之下。</p></article>
+  <article><h2>聯絡我們</h2><p>通行 cookie 預設 6 小時有效,綁定 IP 區段與 UA。</p></article>
+</section>
+<footer>© 範例網站</footer>
+</body>
+</html>
