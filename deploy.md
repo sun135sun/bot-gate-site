@@ -51,7 +51,7 @@
                                │ 判斷完,訪客的瀏覽器自己轉過去
                                │
                                ▼
-        首頁 https://www.example.com/?from=Qaws1&link=…
+        首頁 https://www.example.com/?link=…&from=Qaws1
           (首頁可以在這台,也可以在別的主機;都不用改)
 ```
 
@@ -221,6 +221,10 @@ HTTPS 照你們原本的方式設定就好(certbot、買的憑證、CDN 都可�
 
        # 這個轉導頁網域判斷完要轉去的首頁(一定要設;首頁只設在這裡,沒設的話轉導頁會顯示錯誤)
        set $bg_target_url https://www.example.com/;
+       # (選用)連結貼在 LINE、FB 等地方時的預覽卡片,沒設就用 config.lua 的預設標題
+       # set $bg_preview_title "活動名稱";
+       # set $bg_preview_desc  "活動說明";
+       # set $bg_preview_image https://www.example.com/og.jpg;
        include /etc/nginx/snippets/bot-gate.conf;
    }
    ```
@@ -298,8 +302,8 @@ HTTPS 照你們原本的方式設定就好(certbot、買的憑證、CDN 都可�
 |---|---|---|
 | 轉導頁打得開 | `curl -s -o /dev/null -w '%{http_code}\n' "https://go.example.com/?from=test"` | `200` |
 | 會擋 AI 爬蟲 | `curl -s -o /dev/null -w '%{http_code}\n' -A "GPTBot/1.2" "https://go.example.com/?from=test"` | `403` |
-| 首頁網址對 | `curl -s "https://go.example.com/?from=test" -A "Mozilla/5.0" -H "Accept-Language: zh-TW" \| grep -o '"jf":"[^"]*"'` | `"jf":"https:\/\/www.example.com\/?from=test&link=...&judge=f"`(JSON 會把 `/` 寫成 `\/`) |
-| 真人走一次 | 手機和電腦各用無痕視窗開 `https://go.example.com/?from=test` | 轉頁約 1 秒後到 `https://www.example.com/?from=test&link=...` |
+| 首頁網址對 | `curl -s "https://go.example.com/?from=test" -A "Mozilla/5.0" -H "Accept-Language: zh-TW" \| grep -o '"jf":"[^"]*"'` | `"jf":"https:\/\/www.example.com\/?link=...&from=test&judge=f"`(JSON 會把 `/` 寫成 `\/`) |
+| 真人走一次 | 手機和電腦各用無痕視窗開 `https://go.example.com/?from=test` | 轉頁約 1 秒後到 `https://www.example.com/?link=...&from=test` |
 | 判斷紀錄 | `sudo tail -f /opt/bot-gate/logs/error.log \| grep bot_guard` | 每次訪問有 `bot_guard gate`、`bot_guard verify` 的紀錄(怎麼看見 README「看 log」) |
 | 真實 IP | 用手機網路開轉導頁,看判斷紀錄的 `ip=` | 是手機的 IP(可以在手機上查「我的 IP」對照),不是 Cloudflare 的 IP(例如 `172.68.`、`162.158.` 開頭) |
 
@@ -325,6 +329,7 @@ python tests/test_smoke.py https://go.example.com
 | 要做的事 | 怎麼做 |
 |---|---|
 | 換首頁網址 | 改轉導頁 server 的 `$bg_target_url` → `sudo nginx -t && sudo systemctl reload nginx`(判斷程式不用動) |
+| 換連結預覽卡片 | 改轉導頁 server 的 `$bg_preview_title` / `$bg_preview_desc` / `$bg_preview_image` → `sudo nginx -t && sudo systemctl reload nginx`。各平台會快取卡片,已經貼過的連結不一定馬上更新(FB 可用「分享偵錯工具」重新抓) |
 | 再加一個轉導頁網域 | DNS 指到主機 → 照步驟 3.5 第 2 點再加一個 server(自己的 `server_name`、憑證、`set $bg_target_url`),同樣 `include /etc/nginx/snippets/bot-gate.conf;` → `sudo nginx -t && sudo systemctl reload nginx`;Cloudflare 照第 4 點設定。判斷程式不用動 |
 | 調門檻、秒數 | 改 `/opt/bot-gate/lua/bot_guard/config.lua`(設定說明見 README「常用設定」)→ `sudo systemctl reload bot-gate` |
 | 更新程式 | 專案裡改好 → `sudo cp -r sidecar/. /opt/bot-gate/` → `sudo systemctl reload bot-gate`(reload 不中斷服務,頻率計數會保留);`gate.js`、`gate.css` 改過的話,頁面引用的網址會自動換版本號,不用清 Cloudflare 快取 |
@@ -373,6 +378,7 @@ python tests/test_smoke.py https://go.example.com
 | `link` 的網址開頭是 `http://` | 轉導頁前面還有一層負責 HTTPS 的負載平衡器,nginx 以為是 http。把 `bot-gate.conf` 的 `X-Forwarded-Proto` 改成負載平衡器給的值 |
 | RHEL / CentOS:`connect() to 127.0.0.1:8081 failed (13: Permission denied)` | SELinux 不讓 nginx 連本機 port:`sudo setsebool -P httpd_can_network_connect 1` |
 | 監控工具(UptimeRobot、curl 等)檢查轉導頁一直是 403 | 監控工具本身就是程式,會被當成機器程式擋掉。改監控 `https://轉導頁網域/robots.txt`(一定回 200,而且會經過 nginx 和判斷程式),或監控時帶一般瀏覽器的 User-Agent 和 `Accept-Language` |
+| 連結貼在群組沒有預覽卡片,或卡片顯示「正在前往首頁…」 | 那個平台的預覽機器人不在 `config.lua` 的 `preview_bots` 裡。看 log 裡那次的 `ua=`,把它的關鍵字(小寫)加進 `preview_bots` → `sudo systemctl reload bot-gate` |
 | 想改成判斷程式掛掉時顯示錯誤頁,而不是直接轉首頁 | 刪掉 `bot-gate.conf` 裡的 `proxy_intercept_errors on;` 和 `error_page 500 502 503 504 = @bg_down;` |
 
 ---

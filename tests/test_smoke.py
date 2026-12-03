@@ -92,6 +92,9 @@ def _():
     target, q = split_url(d["jf"])
     assert target == TARGET, d["jf"]
     assert q == {"from": "Qaws1", "link": BASE + "/?from=Qaws1", "judge": "f"}, q
+    # 參數順序:link、原本的參數、judge
+    order = [k for k, _ in urllib.parse.parse_qsl(urllib.parse.urlparse(d["jf"]).query)]
+    assert order == ["link", "from", "judge"], order
 
 
 @case("轉導頁的路徑不帶到首頁;link 是訪客點的連結原樣")

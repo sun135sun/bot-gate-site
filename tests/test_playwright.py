@@ -69,12 +69,12 @@ with sync_playwright() as p:
     page.goto(base + "/index.html?from=PW1")
     page.wait_for_timeout(4500)
     fake = [c for c in ctx.cookies() if c["name"] == "bg_fake"]
-    ok = (page.url.startswith(TARGET + "?from=PW1&link=") and page.url.endswith("&judge=f")
+    ok = (page.url.startswith(TARGET + "?link=") and page.url.endswith("&from=PW1&judge=f")
           and len(fake) == 1)
     report(ok, f"保底轉頁  url={page.url}  bg_fake={'有' if fake else '沒有'}")
-    # 首頁(和它的統計)看到的來源 = 發出去的轉導頁連結,完整含參數
+    # 首頁(和它的統計)看到的來源 = 發出去的轉導頁連結,假量時再加上 judge=f
     ref = home_referers[-1] if home_referers else None
-    report(ref == base + "/index.html?from=PW1", f"首頁收到的來源  referer={ref}")
+    report(ref == base + "/index.html?from=PW1&judge=f", f"假量時首頁收到的來源  referer={ref}")
 
     # 3. 帶著假量 cookie 再來:直接滑塊,不會打 /bg/verify
     page.unroute("**/bg/verify")
@@ -107,12 +107,14 @@ with sync_playwright() as p:
     resp = resp_info.value
     res = resp.json()
     times = [pt[0] for pt in json.loads(resp.request.post_data)["track"]]
-    report(res.get("ok") is True and res.get("url", "").startswith(TARGET + "?from=PW2&link=")
-           and "judge=" not in res.get("url", ""),
+    report(res.get("ok") is True and res.get("url", "").startswith(TARGET + "?link=")
+           and res.get("url", "").endswith("&from=PW2") and "judge=" not in res.get("url", ""),
            f"像人手的拖曳通過  url={res.get('url')}  點數={len(times)}  不同時間值={len(set(times))}")
     page.wait_for_timeout(1000)
     fake = [c for c in ctx.cookies() if c["name"] == "bg_fake"]
     report(not fake and page.url.startswith(TARGET), f"通過後清掉假量 cookie  url={page.url}  bg_fake={'有' if fake else '沒有'}")
+    ref = home_referers[-1] if home_referers else None
+    report(ref == base + "/?from=PW2", f"正常通過時首頁收到的來源沒有 judge  referer={ref}")
     browser.close()
 
     # 5. 預先載入(prerender)/ 背景分頁:頁面還沒顯示時不偵測、3 秒保底也不能跑
@@ -145,7 +147,7 @@ with sync_playwright() as p:
     page.goto(base + "/?from=PW3")
     page.wait_for_timeout(4500)
     fake = [c for c in ctx.cookies() if c["name"] == "bg_fake"]
-    report(page.url.startswith(TARGET + "?from=PW3&link=") and page.url.endswith("&judge=f") and len(fake) == 1,
+    report(page.url.startswith(TARGET + "?link=") and page.url.endswith("&from=PW3&judge=f") and len(fake) == 1,
            f"verify 連線失敗照保底轉走  url={page.url}  bg_fake={'有' if fake else '沒有'}")
     browser.close()
 

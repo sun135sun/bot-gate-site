@@ -50,7 +50,7 @@
    │ 3. 回轉頁頁面;判斷完由瀏覽器自己轉過去
    │
    ▼
-首頁 https://www.example.com/?from=Qaws1&link=…(首頁不用改)
+首頁 https://www.example.com/?link=…&from=Qaws1(首頁不用改)
 
 ※ 判斷程式掛掉時:nginx 回一個小頁面,直接帶人到首頁(帶原參數和 link,不會有 judge)
 ```
@@ -65,7 +65,8 @@
 訪客點連結 https://go.example.com/index.html?from=Qaws1
                               │
                               │ ① 伺服器先看請求本身(User-Agent、標頭、頻率)
-                              │    AI 爬蟲、curl 等工具 → 直接 403
+                              │    AI 爬蟲、curl 等程式 → 直接 403(看起來是瀏覽器的改給滑塊)
+                              │    連結預覽機器人 → 只有標題圖片的預覽小頁面
                               │    有假量 cookie、或太頻繁 → 跳過②,直接滑動驗證
                               │
                               ▼
@@ -90,9 +91,10 @@
 | 結果     | 什麼時候                               | 訪客看到                                                 | 轉到的網址                         |
 | -------- | -------------------------------------- | -------------------------------------------------------- | ---------------------------------- |
 | 自動轉頁 | 判斷是真人(總分 < 40)                  | 轉頁畫面 + 進度條,約 1 秒後自動進首頁                    | 首頁 + 原參數 + `link`             |
-| 滑動驗證 | 判斷不確定(總分 ≥ 40)、之前被判過假量,或同一段 IP 打太多次 | 「請完成驗證」滑塊,滑對了才進首頁 | 通過:同上 |
+| 滑動驗證 | 判斷不確定(總分 ≥ 40)、之前被判過假量、同一段 IP 打太多次,或分數很高但看起來是瀏覽器 | 「請完成驗證」滑塊,滑對了才進首頁 | 通過:同上 |
 | 假量     | 3 秒內判斷不完,或滑塊失敗到上限        | 直接被轉到首頁                                           | 首頁 + 原參數 + `link` + `judge=f` |
-| 拒絕     | AI 爬蟲、curl 等工具                  | 一行文字 `Access denied`(403) | 不轉                               |
+| 拒絕 | AI 爬蟲、curl / Python 等程式(不是瀏覽器) | 一行文字 `Access denied`(403) | 不轉 |
+| 連結預覽 | LINE、FB、Telegram 等貼連結時來抓預覽的機器人(不是人) | 預覽卡片顯示標題、說明、圖片 | 不轉 |
 
 ### 1.3 一次正常訪問的過程
 
@@ -106,7 +108,7 @@
     │─────────────┼────────────►│           │    ⑤ POST /bg/verify 送出結果(經過 nginx)
     │◄────────────┼─────────────│           │    ⑥ 通過,回傳首頁網址
     │             │             │           │    ⑦ 進度條 1.2 秒
-    │─────────────┼─────────────┼──────────►│    ⑧ 打開首頁 /?from=Qaws1&link=…(來源 = 轉導頁連結)
+    │─────────────┼─────────────┼──────────►│    ⑧ 打開首頁 /?link=…&from=Qaws1(來源 = 轉導頁連結)
     │             │             │           │
 ```
 
@@ -139,9 +141,26 @@ server {
 
 確認有沒有改到:用瀏覽器開轉導頁,看最後轉到哪裡;或看判斷紀錄,每次打開轉導頁的那一行(`bot_guard gate`)最後會記 `target=這次要轉去的首頁`。
 
+### 連結預覽卡片(可選)
+
+連結貼在 LINE 群組、FB、Telegram 等地方時,平台的預覽機器人會來抓標題和圖片。它們不會跑 JavaScript、過不了轉頁,所以轉導頁給它們一個只有預覽資訊的小頁面(不轉頁、不含首頁網址)。每個轉導頁可以在 nginx 設自己的卡片內容,沒設就用 `config.lua` 的預設值(標題「點這裡前往網站」):
+
+```nginx
+server {
+    server_name go.example.com;
+    set $bg_target_url    https://www.example.com/;
+    set $bg_preview_title "活動名稱";                          # 卡片標題
+    set $bg_preview_desc  "活動說明";                          # 卡片說明
+    set $bg_preview_image https://www.example.com/og.jpg;     # 卡片圖片(完整網址,建議 1200×630)
+    include /etc/nginx/snippets/bot-gate.conf;
+}
+```
+
+各平台會快取預覽卡片,改了內容後已經貼過的連結不一定馬上更新(FB 可以用「分享偵錯工具」重新抓)。
+
 ### 轉到首頁的網址長什麼樣子
 
-首頁網址 + 轉導頁連結上原本的參數 + 下面兩個參數。轉導頁本身的路徑(例如 `/index.html`)不會帶過去。
+首頁網址 + 參數,順序是:`link` → 轉導頁連結上原本的參數 → `judge`(假量時)。轉導頁本身的路徑(例如 `/index.html`)不會帶過去。
 
 | 參數    | 什麼時候加   | 值                                      |
 | ------- | ------------ | --------------------------------------- |
@@ -151,8 +170,8 @@ server {
 例:首頁設 `https://www.example.com/`,發出去的連結是 `https://go.example.com/index.html?from=Qaws1`
 
 ```
-正常:  https://www.example.com/?from=Qaws1&link=https%3A%2F%2Fgo.example.com%2Findex.html%3Ffrom%3DQaws1
-假量:  https://www.example.com/?from=Qaws1&link=https%3A%2F%2Fgo.example.com%2Findex.html%3Ffrom%3DQaws1&judge=f
+正常:  https://www.example.com/?link=https%3A%2F%2Fgo.example.com%2Findex.html%3Ffrom%3DQaws1&from=Qaws1
+假量:  https://www.example.com/?link=https%3A%2F%2Fgo.example.com%2Findex.html%3Ffrom%3DQaws1&from=Qaws1&judge=f
 ```
 
 ---
@@ -162,13 +181,14 @@ server {
 | 功能             | 做什麼                                                               | 相關設定(`sidecar/lua/bot_guard/config.lua`)      |
 | ---------------- | -------------------------------------------------------------------- | ------------------------------------------------- |
 | 自動判斷         | 伺服器看請求、瀏覽器做運算和環境檢查,加總分數決定自動轉頁或滑塊      | `slider_score = 40`                               |
-| 擋明顯的機器程式 | 自報身分的 AI 爬蟲(GPTBot、ClaudeBot…)、curl、Python 等工具直接 403  | `hard_block_score = 100`                          |
+| 擋明顯的機器程式 | 自報身分的 AI 爬蟲(GPTBot、ClaudeBot…)、curl、Python 等程式直接 403;分數很高但看起來是瀏覽器的(可能是真人被誤判)改給滑塊 | `hard_block_score = 100` |
+| 連結預覽 | 連結貼在 LINE、FB、Telegram 等地方時,預覽機器人拿到只有標題、說明、圖片的小頁面(不轉頁、不含首頁網址),卡片正常顯示 | `preview_bots`、`preview_title` 等;nginx 的 `$bg_preview_*` |
 | 頻率限制 | 同一段 IP(IPv4 前三碼相同)每分鐘超過 20 次加分、超過 60 次不自動轉頁、一打開直接給滑塊(不會整段 IP 被擋掉);滑過的瀏覽器拿到通過 cookie,30 分鐘內不再被強制滑塊 | `rate_gate_soft`、`rate_gate_hard`、`pass_ttl` |
 | 滑動驗證         | 不確定時請訪客拖滑塊,看位置和拖曳軌跡是不是像人手                    | `slider_max_fail = 5`、`slider_fail_window = 600` |
 | 3 秒保底 | 3 秒內判斷不完(網路慢、被干擾、送出判斷失敗)就不再等,標成假量直接轉到首頁,不會卡在錯誤畫面 | `fallback_seconds = 3`(設 0 關閉) |
 | 假量標記         | 假量的網址加 `judge=f`,首頁之後可以用它排除或做其他處理              | `judge_param`                                     |
 | 假量 cookie      | 被判假量時記一張 cookie(24 小時),下次再來直接給滑塊;滑過就清掉       | `fake_cookie`、`fake_ttl`                         |
-| 來源參數         | 網址加 `link=原本的轉導頁連結`;首頁收到的來源(Referer)也是轉導頁連結 | `link_param`                                      |
+| 來源參數 | 網址加 `link=原本的轉導頁連結`;首頁收到的來源(Referer)也是轉導頁連結,假量時是「轉導頁連結 + `judge=f`」 | `link_param` |
 | 保底轉址 | 判斷程式掛掉時,nginx 直接帶人到首頁(帶原參數和 `link`,沒經過判斷所以不會有 `judge`) | nginx 的 `$bg_target_url` |
 | 不被搜尋引擎收錄 | 轉導頁網域的 `robots.txt` 全擋,頁面也標 `noindex`                    | —                                                 |
 
@@ -182,7 +202,7 @@ server {
 
 | 方法 | 路徑                                        | 用途                                | 回應                                                   |
 | ---- | ------------------------------------------- | ----------------------------------- | ------------------------------------------------------ |
-| GET  | 任意路徑(例如 `/`、`/index.html`)+ 任意參數 | 轉導頁                              | 200 轉頁頁面(太頻繁時一打開就是滑塊);403 拒絕 |
+| GET | 任意路徑(例如 `/`、`/index.html`)+ 任意參數 | 轉導頁 | 200 轉頁頁面(太頻繁或分數很高的瀏覽器一打開就是滑塊;預覽機器人拿到預覽小頁面);403 拒絕;421 沒設首頁 |
 | POST | `/bg/verify`                                | 送出運算結果和環境資料,取得判斷結果 | JSON,見下方                                            |
 | POST | `/bg/slider`                                | 送出滑塊位置和拖曳軌跡              | JSON,見下方                                            |
 | GET  | `/gate-assets/*`                            | 轉頁頁面用的 JS、CSS                | 靜態檔(快取 1 小時)                                    |
@@ -228,7 +248,7 @@ server {
 | 原本的參數 | 網址參數(例如 `from`)                                       | 轉導頁連結上的參數照樣帶過來(`link`、`judge` 除外) |
 | `link`     | 網址參數                                                    | 訪客點的轉導頁連結,原樣                            |
 | `judge`    | 網址參數                                                    | 假量時是 `f`,正常時沒有這個參數                    |
-| 來源       | 瀏覽器送的 Referer(Google Analytics 等統計工具看的就是這個) | 轉導頁連結,原樣                                    |
+| 來源 | 瀏覽器送的 Referer(Google Analytics 等統計工具看的就是這個) | 轉導頁連結,原樣;假量時是「轉導頁連結 + `judge=f`」(例如 `https://go.example.com/index.html?from=Qaws1&judge=f`) |
 
 ### Cookie
 
@@ -332,6 +352,8 @@ docker compose up -d --build      # 開起來
 | `slider_max_fail` / `slider_fail_window` | 5 / 600 | 同一段 IP + 同一個瀏覽器滑塊失敗幾次就當假量 / 計數多久歸零(秒) |
 | `fake_ttl`                               | 86400               | 假量 cookie 有效秒數(24 小時)                                                                                                  |
 | `pass_ttl` | 1800 | 滑塊通過 cookie 有效秒數(30 分鐘):這段時間同一段 IP 再怎麼頻繁,這個瀏覽器都不會被強制滑塊 |
+| `preview_bots` | facebookexternalhit、twitterbot、telegrambot… | 連結預覽機器人的 UA 關鍵字;log 裡看到新的(`bot_guard gate` 被 403 的預覽機器人)再補 |
+| `preview_title` / `preview_description` / `preview_image` | 「點這裡前往網站」/ 空 / 空 | 預覽卡片的預設內容;每個轉導頁可以在 nginx 用 `$bg_preview_title` / `_desc` / `_image` 各自設定 |
 | `link_param` / `judge_param`             | `link` / `judge`    | 帶給首頁的參數名稱                                                                                                             |
 | `pow_bits` / `pow_bits_suspicious`       | 15 / 17             | 瀏覽器運算的難度(可疑時加難)                                                                                                   |
 | `country_var` | Cloudflare 的國家碼 | 用來比對「IP 國家 vs 瀏覽器時區」。轉導頁網域放在 Cloudflare 後面時才有(Cloudflare 查 IP 所在國家,用 `CF-IPCountry` 標頭帶過來);沒有這個標頭這項自動跳過 |
@@ -366,7 +388,7 @@ log 每次進站約 1 KB,不會自己變小;線上要設定每天輪替、留 14
 
 | 條件                                | 結果              |
 | ----------------------------------- | ----------------- |
-| 伺服器端分數 ≥ 100                  | 直接 403          |
+| 伺服器端分數 ≥ 100 | 看起來是瀏覽器(UA 有 `Mozilla/5.0`、不是自報 AI 爬蟲、不是 headless)→ 直接給滑塊;其他 → 403 |
 | 同一段 IP 60 秒內打轉導頁超過 60 次 | 不自動轉頁,一打開直接給滑塊 |
 | 伺服器端分數 ≥ 40                   | 運算難度 15 → 17  |
 | 總分(伺服器端 + 瀏覽器端)< 40       | 通過,自動轉到首頁 |
@@ -459,6 +481,7 @@ log 每次進站約 1 KB,不會自己變小;線上要設定每天輪替、留 14
 - **防線是多項疊加**:瀏覽器的資料是瀏覽器自己回報的,高手可以偽造;滑塊也能用程式模擬人手拖曳通過(測試裡就做得到)。這套擋的是不肯花功夫的機器程式,不是專門針對這個網站寫的程式。
 - **首頁不檢查**:知道首頁網址的人可以直接打開首頁,`judge=f` 也可以被刪掉。統計時把「沒有 `link`」(沒經過轉導頁)和「`judge=f`」(假量)一起排除。
 - **判斷程式掛掉的期間沒有判斷**:nginx 保底把人直接帶到首頁,網址有 `link` 但不會有 `judge`,在首頁看起來跟正常流量一樣(包括機器程式)。要知道有沒有發生過,看 nginx 的 error log 有沒有 `connect() to 127.0.0.1:8081 failed`。
+- **假量的來源**:被判成假量時,轉導頁會先把自己的網址加上 `judge=f` 再轉走(只改網址列,不重新載入),所以首頁收到的來源是「轉導頁連結 + `judge=f`」;正常流量的來源就是原本的連結。
 - **來源(Referer)的例外**:轉導頁是 HTTPS、首頁是 HTTP 時,瀏覽器不送來源;判斷程式掛掉、由 nginx 直接轉時,來源是訪客點連結的那個網站。訪客更早是從哪個網站點進轉導頁的,首頁看不到。
 - **網路慢的真人可能被標假量**:3 秒內等不到結果就會被標 `judge=f`。上線初期看首頁收到 `judge=f` 的比例,偏高時拉長 `fallback_seconds`。
 - **LINE、FB 等 App 內建瀏覽器**:會中 `missing_window_chrome`(+30),單獨不會出滑塊,再加一項就會。目前不改,上線後看 log 裡這項的比例再決定。

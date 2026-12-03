@@ -26,8 +26,24 @@
   const clearFake = () => {
     document.cookie = `${data.fk.n}=; Max-Age=0; Path=/; SameSite=Lax${secure}`;
   };
-  // 被判成假量:寫 cookie,轉到「首頁 + link + judge=f」
-  const goJudged = (url) => { markFake(); location.replace(url); };
+  // 首頁看到的來源(Referer)也要帶 judge=f:瀏覽器把「轉走那一刻的網址」當成來源,
+  // 所以先用 history.replaceState 把網址列改成「原網址 + judge=f」(同一個網站可以改、不會重新載入)再轉走。
+  // 只動 judge 這個參數,其他參數照原本的字串保留(不用 URLSearchParams,避免改掉原本的編碼)
+  const markReferrer = () => {
+    try {
+      const jn = data.jn || 'judge';
+      const keep = location.search.slice(1).split('&').filter((p) => {
+        if (!p) return false;
+        let k = p.split('=')[0];
+        try { k = decodeURIComponent(k); } catch (_) { /* 編碼壞掉就照原樣比 */ }
+        return k !== jn;
+      });
+      keep.push(jn + '=f');
+      history.replaceState(history.state, '', location.pathname + '?' + keep.join('&') + location.hash);
+    } catch (_) { /* 改不了就算了,不影響轉走 */ }
+  };
+  // 被判成假量:寫 cookie,來源加 judge=f,轉到「首頁 + link + 原參數 + judge=f」
+  const goJudged = (url) => { markFake(); markReferrer(); location.replace(url); };
 
   // ── SHA-256(純 JS,http 環境也能用) ──────────────────────────
   const K = new Uint32Array([

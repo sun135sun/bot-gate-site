@@ -124,7 +124,7 @@ local function target_url()
     return t
 end
 
--- 轉到首頁的網址:首頁網址(home)+ 轉導頁連結的參數 + link + (被標記時)judge=f
+-- 轉到首頁的網址:首頁網址(home)+ link + 轉導頁連結的參數 + (被標記時)judge=f(順序照使用者指定)
 -- 1. 首頁網址固定用設定值,轉導頁的路徑不接過去(轉導頁的 /index.html 不是首頁的路徑),
 --    所以也不會被拿去轉到別的網站(open redirect)
 -- 2. 帶過去的參數先拿掉 link、judge:避免重複,也避免有人自己在連結上帶 judge=…
@@ -137,9 +137,10 @@ local function landing_url(home, r, judged)
         if not strip[ngx.unescape_uri(piece:match("^[^=]*"))] then keep[#keep + 1] = piece end
     end
     local link = (util.is_https() and "https://" or "http://") .. (ngx.var.http_host or "") .. r
-    keep[#keep + 1] = cfg.link_param .. "=" .. ngx.escape_uri(link)
-    if judged then keep[#keep + 1] = cfg.judge_param .. "=f" end
-    return home .. "?" .. table.concat(keep, "&")
+    local out = { cfg.link_param .. "=" .. ngx.escape_uri(link) }
+    for _, p in ipairs(keep) do out[#out + 1] = p end
+    if judged then out[#out + 1] = cfg.judge_param .. "=f" end
+    return home .. "?" .. table.concat(out, "&")
 end
 
 local function same_client(t)
@@ -285,6 +286,7 @@ function _M.gate()
         jf = landing_url(home, r, true),
         fb = cfg.fallback_seconds,
         fk = { n = cfg.fake_cookie, ttl = cfg.fake_ttl },
+        jn = cfg.judge_param,
     }
     if has_fake_cookie() or rate_limited or high then
         data.sl = new_slider(r)
