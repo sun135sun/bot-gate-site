@@ -4,28 +4,26 @@
 3. 有假量 cookie 再來 → 一打開就是滑塊,不跑偵測
 4. 像人手的拖曳(y 抖動、先加速後減速、間隔不規律)→ 滑塊通過,清掉假量 cookie,轉到「首頁 + link」
 5. 預先載入(prerender)時不偵測、3 秒保底不跑,真的顯示後才開始
+6. 送出判斷(/bg/verify)連線失敗 → 不卡在錯誤畫面,照 3 秒保底轉到「首頁 + judge=f」
 pip install playwright && playwright install chromium
 python tests/test_playwright.py http://127.0.0.1:8080/
 有頭模式需要畫面;在沒有螢幕的 Linux / 容器裡用 xvfb-run 執行,或加 --headless-only。
-首頁網址從轉導頁的 <meta name="bg-target"> 讀(跟伺服器用的是同一個值)。
+環境變數 GATE_TARGET:這個轉導頁在 nginx 設的首頁($bg_target_url),預設 http://localhost:8090/。
 首頁的請求會被攔下來回假內容,所以不需要首頁真的連得到。
 有任何一項失敗就回傳 exit code 1。
 """
 import json
 import math
 import random
-import re
+import os
 import sys
-import urllib.request
 from playwright.sync_api import sync_playwright
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 base = (args[0] if args else "http://127.0.0.1:8080/").rstrip("/")
 headless_only = "--headless-only" in sys.argv
 modes = (True,) if headless_only else (True, False)
-with urllib.request.urlopen(urllib.request.Request(
-        base + "/", headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html", "Accept-Language": "zh-TW"})) as r:
-    TARGET = re.search(r'<meta\s+name="bg-target"\s+content="([^"]*)"', r.read().decode()).group(1)
+TARGET = os.environ.get("GATE_TARGET", "http://localhost:8090/")
 
 fails = 0
 
@@ -136,6 +134,19 @@ with sync_playwright() as p:
     page.wait_for_timeout(2500)
     report(before == (0, base + "/?from=PRE") and len(calls) == 1 and page.url.startswith(base),
            f"預先載入時不偵測  顯示前 verify={before[0]} url={before[1]}  顯示後 verify={len(calls)}")
+    browser.close()
+
+    # 6. /bg/verify 連線失敗(網路斷掉)
+    browser = p.chromium.launch(headless=headless_only)
+    ctx = browser.new_context()
+    page = ctx.new_page()
+    page.route(TARGET + "**", lambda route: route.fulfill(body="home"))
+    page.route("**/bg/verify", lambda route: route.abort("failed"))
+    page.goto(base + "/?from=PW3")
+    page.wait_for_timeout(4500)
+    fake = [c for c in ctx.cookies() if c["name"] == "bg_fake"]
+    report(page.url.startswith(TARGET + "?from=PW3&link=") and page.url.endswith("&judge=f") and len(fake) == 1,
+           f"verify 連線失敗照保底轉走  url={page.url}  bg_fake={'有' if fake else '沒有'}")
     browser.close()
 
 sys.exit(1 if fails else 0)

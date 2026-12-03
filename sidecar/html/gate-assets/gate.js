@@ -350,6 +350,9 @@
       else if (res.action === 'reload') location.reload();
       else fail('無法完成連線確認,請稍後再試。');
     } catch (_) {
+      // 連線失敗(手機網路抖動、判斷程式剛好重啟):有 3 秒保底的話不取消,時間到照保底轉走,
+      // 不讓真人卡在錯誤畫面;保底關掉(fallback_seconds = 0)才顯示錯誤
+      if (data.jf && data.fb > 0) return;
       decided = true;
       fail('連線發生問題,請重新整理頁面。');
     }

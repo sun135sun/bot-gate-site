@@ -5,7 +5,7 @@ WORKDIR /app
 COPY sidecar/ ./
 
 # conf 把 log 寫在 prefix/logs/,改連到 stdout/stderr,判定原因直接用 docker compose logs 看
-RUN mkdir -p logs \
+RUN mkdir -p logs tmp \
  && ln -sf /dev/stdout logs/access.log \
  && ln -sf /dev/stderr logs/error.log
 

@@ -1,5 +1,6 @@
 .git
 sidecar/logs
+sidecar/tmp
 tests
 demo
 nginx

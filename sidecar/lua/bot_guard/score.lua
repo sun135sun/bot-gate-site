@@ -23,6 +23,11 @@ local BOT_UA = {
     "postmanruntime", "insomnia", "colly", "nutch", "lighthouse",
 }
 
+-- 名稱裡剛好有 bot 等關鍵字的真實手機品牌 / 型號:比對 BOT_UA 前先拿掉,不然真人會被當成機器程式
+-- (例如 Cubot 手機的 UA 有 "CUBOT X50",會中 "bot[%W_]" +80,再少帶一個標頭就被 403)。
+-- 上線後 log 裡看到新的誤判(reasons 有 bot_ua,UA 卻是一般手機)就加在這裡
+local DEVICE_NAMES = { "cubot" }
+
 local function hv(h, name)
     local v = h[name]
     if type(v) == "table" then v = v[1] end
@@ -50,11 +55,14 @@ function _M.server_score()
 
     if ua == "" then add(100, "no_ua") end
 
+    local ai_hit = false
     for _, p in ipairs(AI_UA) do
-        if ua:find(p) then add(100, "ai_ua:" .. p:gsub("%%", "")); break end
+        if ua:find(p) then add(100, "ai_ua:" .. p:gsub("%%", "")); ai_hit = true; break end
     end
+    local ua_nodev = ua
+    for _, d in ipairs(DEVICE_NAMES) do ua_nodev = ua_nodev:gsub(d, "") end
     for _, p in ipairs(BOT_UA) do
-        if ua:find(p) then add(80, "bot_ua:" .. p:gsub("%%", "")); break end
+        if ua_nodev:find(p) then add(80, "bot_ua:" .. p:gsub("%%", "")); break end
     end
 
     if ua ~= "" and not ua:find("mozilla/5.0", 1, true) then add(40, "non_browser_ua") end
@@ -86,15 +94,20 @@ function _M.server_score()
         add(15, "proxy_headers")
     end
 
-    -- 頻率
-    -- 第三個回傳值 rate_limited:呼叫端只在頻率超限時回 429,其他封鎖一律 403。
-    -- 不能用總分判斷,AI UA + bot UA 再缺幾個標頭就會超過 200
+    -- 頻率(同一 IP 區段,rate_window 秒內打轉導頁的次數)
+    -- 超過 rate_gate_soft 加分;超過 rate_gate_hard 不加分,改用第三個回傳值 rate_limited
+    -- 告訴呼叫端「直接給滑塊」(不回 429:手機網路很多人共用同一段 IP,真人要能用滑塊證明自己)
     local rate_limited = false
     local hits = util.incr("bg_rate", "g:" .. util.ip_bucket(), cfg.rate_window)
-    if hits > cfg.rate_gate_hard then add(200, "rate_hard"); rate_limited = true
+    if hits > cfg.rate_gate_hard then add(0, "rate_hard"); rate_limited = true
     elseif hits > cfg.rate_gate_soft then add(30, "rate_soft") end
 
-    return s, why, rate_limited
+    -- 第四個回傳值 browser_like:看起來是瀏覽器(UA 有 Mozilla/5.0、不是自報 AI 爬蟲、不是 headless)。
+    -- 分數高到要擋的時候,看起來是瀏覽器的改給滑塊(可能是真人被誤判),其他的才 403
+    local browser_like = ua:find("mozilla/5.0", 1, true) ~= nil and not ai_hit
+                         and not ua:find("headless", 1, true) and not ch_ua:find("headless", 1, true)
+
+    return s, why, rate_limited, browser_like
 end
 
 ---------------------------------------------------------------------------

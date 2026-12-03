@@ -18,15 +18,15 @@
 
 ### 名詞
 
-| 名詞 | 意思 |
-|---|---|
-| 轉導頁 | 發給對方的連結,例如 `https://go.example.com/index.html?from=Qaws1`。負責判斷、再轉到首頁 |
-| 首頁 | 判斷完要轉過去的網站,例如 `https://www.example.com/`(跟轉導頁不同網域) |
-| 假量 | 判斷為「有問題的流量」(多半是機器程式)。仍會轉到首頁,但網址加 `judge=f` 標記 |
-| 滑動驗證(滑塊) | 判斷不確定時,請訪客把滑塊拖到指定位置,用拖曳軌跡判斷是不是真人 |
-| nginx | 主機上原本就在跑的網頁伺服器,負責 HTTPS 憑證,把轉導頁的請求轉給 OpenResty |
-| OpenResty | 跑判斷程式的伺服器(nginx 加上 Lua 程式),只給本機的 nginx 連 |
-| log | 判斷紀錄,每次判斷的分數和原因都會寫在 OpenResty 的 error log |
+| 名詞           | 意思                                                                                     |
+| -------------- | ---------------------------------------------------------------------------------------- |
+| 轉導頁         | 發給對方的連結,例如 `https://go.example.com/index.html?from=Qaws1`。負責判斷、再轉到首頁 |
+| 首頁           | 判斷完要轉過去的網站,例如 `https://www.example.com/`(跟轉導頁不同網域)                   |
+| 假量           | 判斷為「有問題的流量」(多半是機器程式)。仍會轉到首頁,但網址加 `judge=f` 標記             |
+| 滑動驗證(滑塊) | 判斷不確定時,請訪客把滑塊拖到指定位置,用拖曳軌跡判斷是不是真人                           |
+| nginx          | 主機上原本就在跑的網頁伺服器,負責 HTTPS 憑證,把轉導頁的請求轉給 OpenResty                |
+| OpenResty      | 跑判斷程式的伺服器(nginx 加上 Lua 程式),只給本機的 nginx 連                              |
+| log            | 判斷紀錄,每次判斷的分數和原因都會寫在 OpenResty 的 error log                             |
 
 ---
 
@@ -52,7 +52,7 @@
    ▼
 首頁 https://www.example.com/?from=Qaws1&link=…(首頁不用改)
 
-※ 判斷程式掛掉時:nginx 直接 302 到首頁(帶原參數,沒有 link)
+※ 判斷程式掛掉時:nginx 回一個小頁面,直接帶人到首頁(帶原參數和 link,不會有 judge)
 ```
 
 - 首頁完全不用改,也不做任何檢查;首頁只會收到網址參數。
@@ -65,8 +65,8 @@
 訪客點連結 https://go.example.com/index.html?from=Qaws1
                               │
                               │ ① 伺服器先看請求本身(User-Agent、標頭、頻率)
-                              │    AI 爬蟲、curl 等工具 → 直接 403(太頻繁 → 429)
-                              │    有假量 cookie → 跳過②,直接滑動驗證
+                              │    AI 爬蟲、curl 等工具 → 直接 403
+                              │    有假量 cookie、或太頻繁 → 跳過②,直接滑動驗證
                               │
                               ▼
       瀏覽器:環境檢查 + 運算(頁面顯示後才開始,約 1 秒)
@@ -87,12 +87,12 @@
 
 訪客最後只會遇到下面四種結果:
 
-| 結果 | 什麼時候 | 訪客看到 | 轉到的網址 |
-|---|---|---|---|
-| 自動轉頁 | 判斷是真人(總分 < 40) | 轉頁畫面 + 進度條,約 1 秒後自動進首頁 | 首頁 + 原參數 + `link` |
-| 滑動驗證 | 判斷不確定(總分 ≥ 40),或之前被判過假量 | 「請完成驗證」滑塊,滑對了才進首頁 | 通過:同上 |
-| 假量 | 3 秒內判斷不完,或滑塊失敗到上限 | 直接被轉到首頁 | 首頁 + 原參數 + `link` + `judge=f` |
-| 拒絕 | AI 爬蟲、curl 等工具,或短時間打太多次 | 一行文字 `Access denied`(403)或 `Too many requests`(429) | 不轉 |
+| 結果     | 什麼時候                               | 訪客看到                                                 | 轉到的網址                         |
+| -------- | -------------------------------------- | -------------------------------------------------------- | ---------------------------------- |
+| 自動轉頁 | 判斷是真人(總分 < 40)                  | 轉頁畫面 + 進度條,約 1 秒後自動進首頁                    | 首頁 + 原參數 + `link`             |
+| 滑動驗證 | 判斷不確定(總分 ≥ 40)、之前被判過假量,或同一段 IP 打太多次 | 「請完成驗證」滑塊,滑對了才進首頁 | 通過:同上 |
+| 假量     | 3 秒內判斷不完,或滑塊失敗到上限        | 直接被轉到首頁                                           | 首頁 + 原參數 + `link` + `judge=f` |
+| 拒絕     | AI 爬蟲、curl 等工具                  | 一行文字 `Access denied`(403) | 不轉                               |
 
 ### 1.3 一次正常訪問的過程
 
@@ -114,41 +114,39 @@
 
 ## 2. 設定首頁
 
-首頁網址要改**兩個地方**,兩個要一樣:
+每個轉導頁網域判斷完要轉去哪個首頁,設在 **nginx 轉導頁網域的 server 區塊**(主要設定):
 
-| 位置 | 內容 | 用途 |
-|---|---|---|
-| `sidecar/html/gate.html` 第 10 行 | `<meta name="bg-target" content="http://localhost:8090/">` | 主要設定,正常轉頁都用這個 |
-| nginx 轉導頁網域的 server 區塊(本機是 `demo/nginx-site.conf` 第 7 行) | `set $bg_target_url http://localhost:8090/;` | 判斷程式掛掉時,nginx 直接轉過去用 |
-
-規則:
-
-- 要 `http://` 或 `https://` 開頭,可以有路徑(例如 `https://www.example.com/landing`),**不能有 `?` 或 `#`**。
-- 專案裡現在是本機測試用的 `http://localhost:8090/`,**上線前一定要改**。
-- 格式不對時判斷程式會拒絕啟動;還是 localhost 時,啟動 log 會出現「首頁網址是本機位址」的提醒。
-
-改完怎麼生效:
-
-```bash
-# 本機(Docker):gate.html 會打包進映像,要重建
-docker compose up -d --build --force-recreate
-
-# 線上:改專案裡的 gate.html 再複製上去(直接改線上檔案,下次更新會被蓋掉)
-sudo cp sidecar/html/gate.html /opt/bot-gate/html/gate.html
-sudo systemctl reload bot-gate
-sudo nginx -t && sudo systemctl reload nginx      # 改了 $bg_target_url 時
+```nginx
+server {
+    server_name go.example.com;                        # 轉導頁網域
+    set $bg_target_url https://www.example.com/;       # ← 這個轉導頁的首頁
+    include /etc/nginx/snippets/bot-gate.conf;
+}
 ```
 
-確認有沒有改到:`docker compose logs sidecar | grep 首頁網址`(線上:`grep 首頁網址 /opt/bot-gate/logs/error.log`)。
+- 一個 nginx 可以有好幾個轉導頁網域,各自設不同的首頁(例如 `go-a` 轉 a 站、`go-b` 轉 b 站),共用同一個判斷程式。
+- 這行**一定要設**:判斷程式掛掉時,nginx 也是用它直接把人轉到首頁。
+- 本機測試在 `demo/nginx-site.conf`:轉導頁 8080 → 首頁 8090、轉導頁 8082 → 首頁 8091。
+
+首頁**只設在 nginx 這一個地方**,判斷程式不用改。
+
+| 規則 | 說明 |
+|---|---|
+| 格式 | 要 `http://` 或 `https://` 開頭,可以有路徑(例如 `https://www.example.com/landing`),**不能有 `?` 或 `#`** |
+| 本機測試的值 | 專案裡現在是 `http://localhost:…`,**上線前一定要改** |
+| 沒設或格式不對 | 那個轉導頁會顯示「此轉導頁還沒有設定首頁網址,請聯絡網站管理員」(HTTP 421),log 有一行 `首頁網址沒有設定或格式不對`;不會轉到錯的地方 |
+| 改完怎麼生效 | `sudo nginx -t && sudo systemctl reload nginx`;本機 `docker compose restart web` |
+
+確認有沒有改到:用瀏覽器開轉導頁,看最後轉到哪裡;或看判斷紀錄,每次打開轉導頁的那一行(`bot_guard gate`)最後會記 `target=這次要轉去的首頁`。
 
 ### 轉到首頁的網址長什麼樣子
 
 首頁網址 + 轉導頁連結上原本的參數 + 下面兩個參數。轉導頁本身的路徑(例如 `/index.html`)不會帶過去。
 
-| 參數 | 什麼時候加 | 值 |
-|---|---|---|
-| `link` | 每次 | 訪客點的轉導頁連結,完全照原樣(URL 編碼) |
-| `judge` | 被判成假量時 | `f` |
+| 參數    | 什麼時候加   | 值                                      |
+| ------- | ------------ | --------------------------------------- |
+| `link`  | 每次         | 訪客點的轉導頁連結,完全照原樣(URL 編碼) |
+| `judge` | 被判成假量時 | `f`                                     |
 
 例:首頁設 `https://www.example.com/`,發出去的連結是 `https://go.example.com/index.html?from=Qaws1`
 
@@ -161,18 +159,18 @@ sudo nginx -t && sudo systemctl reload nginx      # 改了 $bg_target_url 時
 
 ## 3. 功能說明
 
-| 功能 | 做什麼 | 相關設定(`sidecar/lua/bot_guard/config.lua`) |
-|---|---|---|
-| 自動判斷 | 伺服器看請求、瀏覽器做運算和環境檢查,加總分數決定自動轉頁或滑塊 | `slider_score = 40` |
-| 擋明顯的機器程式 | 自報身分的 AI 爬蟲(GPTBot、ClaudeBot…)、curl、Python 等工具直接 403 | `hard_block_score = 100` |
-| 頻率限制 | 同一段 IP(IPv4 前三碼相同)每分鐘超過 20 次加分、超過 60 次回 429 | `rate_gate_soft`、`rate_gate_hard` |
-| 滑動驗證 | 不確定時請訪客拖滑塊,看位置和拖曳軌跡是不是像人手 | `slider_max_fail = 5`、`slider_fail_window = 600` |
-| 3 秒保底 | 3 秒內判斷不完(網路慢、被干擾)就不再等,標成假量直接轉到首頁 | `fallback_seconds = 3`(設 0 關閉) |
-| 假量標記 | 假量的網址加 `judge=f`,首頁之後可以用它排除或做其他處理 | `judge_param` |
-| 假量 cookie | 被判假量時記一張 cookie(24 小時),下次再來直接給滑塊;滑過就清掉 | `fake_cookie`、`fake_ttl` |
-| 來源參數 | 網址加 `link=原本的轉導頁連結`;首頁收到的來源(Referer)也是轉導頁連結 | `link_param` |
-| 保底轉址 | 判斷程式掛掉時,nginx 直接轉到首頁(帶原參數,但沒有 `link`) | nginx 的 `$bg_target_url` |
-| 不被搜尋引擎收錄 | 轉導頁網域的 `robots.txt` 全擋,頁面也標 `noindex` | — |
+| 功能             | 做什麼                                                               | 相關設定(`sidecar/lua/bot_guard/config.lua`)      |
+| ---------------- | -------------------------------------------------------------------- | ------------------------------------------------- |
+| 自動判斷         | 伺服器看請求、瀏覽器做運算和環境檢查,加總分數決定自動轉頁或滑塊      | `slider_score = 40`                               |
+| 擋明顯的機器程式 | 自報身分的 AI 爬蟲(GPTBot、ClaudeBot…)、curl、Python 等工具直接 403  | `hard_block_score = 100`                          |
+| 頻率限制 | 同一段 IP(IPv4 前三碼相同)每分鐘超過 20 次加分、超過 60 次不自動轉頁、一打開直接給滑塊(不會整段 IP 被擋掉);滑過的瀏覽器拿到通過 cookie,30 分鐘內不再被強制滑塊 | `rate_gate_soft`、`rate_gate_hard`、`pass_ttl` |
+| 滑動驗證         | 不確定時請訪客拖滑塊,看位置和拖曳軌跡是不是像人手                    | `slider_max_fail = 5`、`slider_fail_window = 600` |
+| 3 秒保底 | 3 秒內判斷不完(網路慢、被干擾、送出判斷失敗)就不再等,標成假量直接轉到首頁,不會卡在錯誤畫面 | `fallback_seconds = 3`(設 0 關閉) |
+| 假量標記         | 假量的網址加 `judge=f`,首頁之後可以用它排除或做其他處理              | `judge_param`                                     |
+| 假量 cookie      | 被判假量時記一張 cookie(24 小時),下次再來直接給滑塊;滑過就清掉       | `fake_cookie`、`fake_ttl`                         |
+| 來源參數         | 網址加 `link=原本的轉導頁連結`;首頁收到的來源(Referer)也是轉導頁連結 | `link_param`                                      |
+| 保底轉址 | 判斷程式掛掉時,nginx 直接帶人到首頁(帶原參數和 `link`,沒經過判斷所以不會有 `judge`) | nginx 的 `$bg_target_url` |
+| 不被搜尋引擎收錄 | 轉導頁網域的 `robots.txt` 全擋,頁面也標 `noindex`                    | —                                                 |
 
 改 `config.lua` 後要重新載入:本機 `docker compose up -d --build --force-recreate`,線上 `sudo systemctl reload bot-gate`。
 
@@ -182,61 +180,62 @@ sudo nginx -t && sudo systemctl reload nginx      # 改了 $bg_target_url 時
 
 轉導頁網域上的網址。`/bg/*` 是轉頁頁面自己的 JavaScript 呼叫的,不是給外部系統用的。
 
-| 方法 | 路徑 | 用途 | 回應 |
-|---|---|---|---|
-| GET | 任意路徑(例如 `/`、`/index.html`)+ 任意參數 | 轉導頁 | 200 轉頁頁面;403 拒絕;429 太頻繁(帶 `Retry-After: 60`) |
-| POST | `/bg/verify` | 送出運算結果和環境資料,取得判斷結果 | JSON,見下方 |
-| POST | `/bg/slider` | 送出滑塊位置和拖曳軌跡 | JSON,見下方 |
-| GET | `/gate-assets/*` | 轉頁頁面用的 JS、CSS | 靜態檔(快取 1 小時) |
-| GET | `/robots.txt` | 告訴搜尋引擎不要收錄 | `Disallow: /` |
-| GET | `/favicon.ico` | 瀏覽器自動要的圖示 | 404(刻意不當成一次訪問) |
+| 方法 | 路徑                                        | 用途                                | 回應                                                   |
+| ---- | ------------------------------------------- | ----------------------------------- | ------------------------------------------------------ |
+| GET  | 任意路徑(例如 `/`、`/index.html`)+ 任意參數 | 轉導頁                              | 200 轉頁頁面(太頻繁時一打開就是滑塊);403 拒絕 |
+| POST | `/bg/verify`                                | 送出運算結果和環境資料,取得判斷結果 | JSON,見下方                                            |
+| POST | `/bg/slider`                                | 送出滑塊位置和拖曳軌跡              | JSON,見下方                                            |
+| GET  | `/gate-assets/*`                            | 轉頁頁面用的 JS、CSS                | 靜態檔(快取 1 小時)                                    |
+| GET  | `/robots.txt`                               | 告訴搜尋引擎不要收錄                | `Disallow: /`                                          |
+| GET  | `/favicon.ico`                              | 瀏覽器自動要的圖示                  | 404(刻意不當成一次訪問)                                |
 
 ### `POST /bg/verify`
 
 送出(JSON):
 
-| 欄位 | 內容 |
-|---|---|
-| `c` | 轉頁頁面裡的一次性驗證碼(伺服器簽章,120 秒內、只能用一次) |
-| `n` | 運算(PoW)的答案 |
-| `s` | 瀏覽器環境資料 |
+| 欄位 | 內容                                                      |
+| ---- | --------------------------------------------------------- |
+| `c`  | 轉頁頁面裡的一次性驗證碼(伺服器簽章,120 秒內、只能用一次) |
+| `n`  | 運算(PoW)的答案                                           |
+| `s`  | 瀏覽器環境資料                                            |
 
 回應:
 
-| HTTP | 內容 | 意思 / 頁面怎麼做 |
-|---|---|---|
-| 200 | `{"action":"go","url":"首頁網址…","delay":1200}` | 通過,1.2 秒後轉到 `url` |
-| 200 | `{"action":"slider","sid":"…","target":0.62}` | 要滑動驗證,`target` 是目標位置(0–1) |
-| 200 / 400 / 409 | `{"action":"reload"}` | 驗證碼過期、換了網路或瀏覽器、重複送出 → 重新整理 |
-| 400 | `{"action":"block"}` | 格式不對、不是同網站送的 → 顯示錯誤 |
+| HTTP            | 內容                                             | 意思 / 頁面怎麼做                                 |
+| --------------- | ------------------------------------------------ | ------------------------------------------------- |
+| 200             | `{"action":"go","url":"首頁網址…","delay":1200}` | 通過,1.2 秒後轉到 `url`                           |
+| 200             | `{"action":"slider","sid":"…","target":0.62}`    | 要滑動驗證,`target` 是目標位置(0–1)               |
+| 200 / 400 / 409 | `{"action":"reload"}`                            | 驗證碼過期、換了網路或瀏覽器、重複送出 → 重新整理 |
+| 400             | `{"action":"block"}`                             | 格式不對、不是同網站送的 → 顯示錯誤               |
 
 ### `POST /bg/slider`
 
 送出(JSON):`sid`(滑塊驗證碼)、`x`(放開的位置,0–1)、`w`(滑軌寬度 px)、`track`(拖曳軌跡,每點 `[毫秒, x, y]`)。
 
-| HTTP | 內容 | 意思 / 頁面怎麼做 |
-|---|---|---|
-| 200 | `{"ok":true,"url":"首頁網址…"}` | 通過,清掉假量 cookie,0.5 秒後轉到 `url` |
-| 200 | `{"ok":false,"action":"slider","sid":"…","target":…,"msg":"驗證未通過,請再試一次"}` | 沒過,換新目標再滑 |
-| 200 | `{"ok":false,"action":"judge","url":"首頁網址…&judge=f"}` | 失敗到上限 → 寫假量 cookie,轉到 `url` |
-| 400 | `{"ok":false,"action":"reload"}` 或 `"block"` | 驗證碼不對 → 重新整理 / 格式不對 → 顯示錯誤 |
+| HTTP | 內容                                                                                | 意思 / 頁面怎麼做                           |
+| ---- | ----------------------------------------------------------------------------------- | ------------------------------------------- |
+| 200  | `{"ok":true,"url":"首頁網址…"}`                                                     | 通過,清掉假量 cookie,0.5 秒後轉到 `url`     |
+| 200  | `{"ok":false,"action":"slider","sid":"…","target":…,"msg":"驗證未通過,請再試一次"}` | 沒過,換新目標再滑                           |
+| 200  | `{"ok":false,"action":"judge","url":"首頁網址…&judge=f"}`                           | 失敗到上限 → 寫假量 cookie,轉到 `url`       |
+| 400  | `{"ok":false,"action":"reload"}` 或 `"block"`                                       | 驗證碼不對 → 重新整理 / 格式不對 → 顯示錯誤 |
 
 ### 給首頁的資料
 
 首頁不需要呼叫任何 API,只要讀網址參數:
 
-| 資料 | 怎麼拿 | 內容 |
-|---|---|---|
-| 原本的參數 | 網址參數(例如 `from`) | 轉導頁連結上的參數照樣帶過來(`link`、`judge` 除外) |
-| `link` | 網址參數 | 訪客點的轉導頁連結,原樣 |
-| `judge` | 網址參數 | 假量時是 `f`,正常時沒有這個參數 |
-| 來源 | 瀏覽器送的 Referer(Google Analytics 等統計工具看的就是這個) | 轉導頁連結,原樣 |
+| 資料       | 怎麼拿                                                      | 內容                                               |
+| ---------- | ----------------------------------------------------------- | -------------------------------------------------- |
+| 原本的參數 | 網址參數(例如 `from`)                                       | 轉導頁連結上的參數照樣帶過來(`link`、`judge` 除外) |
+| `link`     | 網址參數                                                    | 訪客點的轉導頁連結,原樣                            |
+| `judge`    | 網址參數                                                    | 假量時是 `f`,正常時沒有這個參數                    |
+| 來源       | 瀏覽器送的 Referer(Google Analytics 等統計工具看的就是這個) | 轉導頁連結,原樣                                    |
 
 ### Cookie
 
-| 名稱 | 網域 | 有效 | 內容 |
-|---|---|---|---|
+| 名稱      | 網域       | 有效    | 內容                                                                 |
+| --------- | ---------- | ------- | -------------------------------------------------------------------- |
 | `bg_fake` | 轉導頁網域 | 24 小時 | 值是 `1`,代表這個瀏覽器被判過假量;由轉頁頁面的 JavaScript 寫入和清除 |
+| `bg_pass` | 轉導頁網域 | 30 分鐘 | 滑塊通過時伺服器發的(HttpOnly、有簽章、綁 IP 區段 + 瀏覽器);有它的話,同一段 IP 打太多次時這個瀏覽器不會被強制滑塊 |
 
 ---
 
@@ -248,17 +247,20 @@ sudo nginx -t && sudo systemctl reload nginx      # 改了 $bg_target_url 時
 
 ```bash
 cd bot-gate-site
+docker compose --profile test down
 docker compose --profile test up --build --force-recreate --abort-on-container-exit --exit-code-from test
 ```
 
+第一行先把正在跑的容器收掉:如果之前用 `docker compose up -d` 開著,直接重建時判斷程式的容器有機會在途中被停掉,測試就會中斷(`exit code 137`)。
+
 最後顯示 `exit code 0`(或每行都是 `PASS`)就是全部通過。測試內容:
 
-| 測試 | 檢查 |
-|---|---|
+| 測試                                           | 檢查                                                                                                                                                                                                                    |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tests/test_playwright.py`(真的 Chrome 瀏覽器) | 自動化瀏覽器會被擋(無頭 403、有頭出滑塊);3 秒保底轉到首頁 + `judge=f` 並寫假量 cookie;首頁收到的來源是轉導頁連結;有假量 cookie 直接出滑塊;像人手的拖曳能通過滑塊並清掉假量 cookie;頁面還沒顯示時(Chrome 預先載入)不偵測 |
-| `tests/test_smoke.py`(只打 HTTP) | 首頁網址的組法(參數、`link`、`judge`)、不會被拿去轉到別的網站、AI 爬蟲和 curl 403、假量 cookie、滑塊失敗到上限、安全標頭、頻率限制 429 |
+| `tests/test_smoke.py`(只打 HTTP)               | 首頁網址的組法(參數、`link`、`judge`)、不會被拿去轉到別的網站、AI 爬蟲和 curl 403、假量 cookie、滑塊失敗到上限、安全標頭、頻率超限直接滑塊                                                                                  |
 
-`--force-recreate` 不能省:頻率計數存在判斷程式的記憶體,最後一項測試會把它打到上限,不重開的話 60 秒內重跑會一直 429。
+`--force-recreate` 不能省:頻率計數存在判斷程式的記憶體,最後一項測試會把它打到上限,不重開的話 60 秒內重跑,轉導頁一打開就是滑塊,其他測試會失敗。
 
 ### 5.2 自己用瀏覽器測
 
@@ -266,21 +268,22 @@ docker compose --profile test up --build --force-recreate --abort-on-container-e
 docker compose up -d --build      # 開起來
 ```
 
-| 要測什麼 | 怎麼做 | 預期 |
-|---|---|---|
-| 正常轉頁 | 開 http://localhost:8080/index.html?from=Qaws1 | 轉頁畫面約 1 秒後到 http://localhost:8090/ ,首頁會顯示收到的 `from`、`link`、`judge` |
-| 假量 → 滑塊 | 開發者工具(F12)→ Application → Cookies → `http://localhost:8080` 新增 `bg_fake` = `1`,再開一次連結 | 直接出滑塊;滑對後轉到首頁,`bg_fake` 被清掉 |
-| 擋工具 | `curl -A "GPTBot/1.2" "http://localhost:8080/?from=test"` | `Access denied` |
-| 判斷程式掛掉 | `docker compose stop sidecar` 後開連結,測完 `docker compose start sidecar` | 直接到首頁(網址沒有 `link`) |
-| 看判斷紀錄 | `docker compose logs -f sidecar` | 每次訪問的分數和原因(見 [7.3 看 log](#73-看-log)) |
+| 要測什麼     | 怎麼做                                                                                             | 預期                                                                                 |
+| ------------ | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 正常轉頁     | 開 http://localhost:8080/index.html?from=Qaws1                                                     | 轉頁畫面約 1 秒後到 http://localhost:8090/ ,首頁會顯示收到的 `from`、`link`、`judge` |
+| 不同轉導頁轉不同首頁 | 開 http://localhost:8082/index.html?from=Qaws1(第二個轉導頁) | 轉到 http://localhost:8091/ (第二個首頁),`link` 是 `localhost:8082` 的連結 |
+| 假量 → 滑塊  | 開發者工具(F12)→ Application → Cookies → `http://localhost:8080` 新增 `bg_fake` = `1`,再開一次連結 | 直接出滑塊;滑對後轉到首頁,`bg_fake` 被清掉                                           |
+| 擋工具       | `curl -A "GPTBot/1.2" "http://localhost:8080/?from=test"`                                          | `Access denied`                                                                      |
+| 判斷程式掛掉 | `docker compose stop sidecar` 後開連結,測完 `docker compose start sidecar` | 不出現轉頁畫面,直接到首頁(有原參數和 `link`,沒有 `judge`) |
+| 看判斷紀錄   | `docker compose logs -f sidecar`                                                                   | 每次訪問的分數和原因(見 [7.3 看 log](#73-看-log))                                    |
 
 收掉:`docker compose --profile test down`
 
 ### 5.3 注意
 
 - 「真人正常通過」這條路沒辦法完全自動化(自動化瀏覽器本來就會被判可疑),上線前請用自己的手機和電腦各走一次。
-- `docker-compose.yml` 裡的 `BOTGUARD_SECRET` 是固定的測試值,正式環境一定要換(`deploy.md` 有步驟)。
-- 從本機對線上跑測試:`python tests/test_smoke.py https://go.example.com`(會打到頻率上限,你的 IP 會被擋 1 分鐘)。
+- 金鑰(`config.lua` 的 `secret`,64 碼隨機文字)寫在程式裡,拿得到程式碼的人都看得到;上線前要換一把自己的,之後定期換(`deploy.md` 步驟 3.2、第 6 節)。這把金鑰是判斷程式替驗證碼蓋章用的,跟 HTTPS 憑證無關。
+- 從本機對線上跑測試:`python tests/test_smoke.py https://go.example.com`(會打到頻率上限,接下來 1 分鐘你這段 IP 打開轉導頁都會直接是滑塊)。
 
 ---
 
@@ -290,7 +293,7 @@ docker compose up -d --build      # 開起來
 
 1. 主機上裝 OpenResty(跟既有 nginx 分開,不影響原本的網站),判斷程式放 `/opt/bot-gate/`,用 systemd 服務 `bot-gate` 跑。
 2. 既有 nginx 新增一個轉導頁網域的 server 區塊,`include` 專案裡 `nginx/` 的設定片段。首頁網域的設定不用改。
-3. 上線前:改 `gate.html` 的首頁網址、設定 `BOTGUARD_SECRET`、前面有 CDN 的話設定真實 IP。
+3. 上線前:改 `gate.html` 的首頁網址、換 `config.lua` 的金鑰 `secret`(跟 HTTPS 無關,之後每 3 個月換一次)、Cloudflare 的設定(還原真實 IP、SSL 用 Full (strict))。HTTPS 照原本的方式設定即可。
 
 ---
 
@@ -298,37 +301,40 @@ docker compose up -d --build      # 開起來
 
 ### 7.1 檔案
 
-| 路徑 | 用途 |
-|---|---|
-| `sidecar/` | 部署到主機的判斷程式(整個資料夾放到 `/opt/bot-gate/`) |
-| `sidecar/html/gate.html` | 轉頁頁面;**首頁網址設定在這裡**(`bg-target`) |
-| `sidecar/html/gate-assets/gate.js`、`gate.css` | 轉頁頁面的程式和樣式:環境檢查、運算、滑塊、3 秒保底、假量 cookie |
-| `sidecar/lua/bot_guard/config.lua` | 所有門檻、秒數、參數名稱 |
-| `sidecar/lua/bot_guard/score.lua` | 評分規則、滑塊軌跡判斷 |
-| `sidecar/lua/bot_guard/handlers.lua` | 轉導頁、`/bg/verify`、`/bg/slider` 的處理,組首頁網址 |
-| `sidecar/lua/bot_guard/util.lua` | 簽章、IP 區段等小工具 |
-| `sidecar/conf/nginx.conf` | 判斷程式的路由設定 |
-| `sidecar/bot-gate.service` | systemd 服務檔 |
-| `nginx/bot-gate-upstream.conf`、`nginx/bot-gate.conf` | 給既有 nginx 的設定片段 |
-| `demo/nginx-site.conf` | 本機測試用的 nginx 設定(8080 轉導頁、8090 首頁) |
-| `demo/site/index.html` | 本機測試用的首頁,會顯示收到的參數 |
-| `tests/` | 自動測試 |
-| `docker/Dockerfile`、`docker-compose.yml` | 本機一鍵測試 |
-| `deploy.md` | 線上部署教學 |
+| 路徑                                                  | 用途                                                             |
+| ----------------------------------------------------- | ---------------------------------------------------------------- |
+| `sidecar/`                                            | 部署到主機的判斷程式(整個資料夾放到 `/opt/bot-gate/`)            |
+| `sidecar/html/gate.html` | 轉頁頁面;頁面上方顯示的名稱(預設「連線確認」)在這裡改。首頁網址不在這裡,設在 nginx(第 2 節) |
+| `sidecar/html/gate-assets/gate.js`、`gate.css`        | 轉頁頁面的程式和樣式:環境檢查、運算、滑塊、3 秒保底、假量 cookie |
+| `sidecar/lua/bot_guard/config.lua`                    | 金鑰(`secret`)、所有門檻、秒數、參數名稱                         |
+| `sidecar/lua/bot_guard/score.lua`                     | 評分規則、滑塊軌跡判斷                                           |
+| `sidecar/lua/bot_guard/handlers.lua`                  | 轉導頁、`/bg/verify`、`/bg/slider` 的處理,組首頁網址             |
+| `sidecar/lua/bot_guard/util.lua`                      | 簽章、IP 區段等小工具                                            |
+| `sidecar/conf/nginx.conf`                             | 判斷程式的路由設定                                               |
+| `sidecar/bot-gate.service`                            | systemd 服務檔                                                   |
+| `nginx/bot-gate-upstream.conf`、`nginx/bot-gate.conf` | 給既有 nginx 的設定片段                                          |
+| `nginx/cloudflare-realip.conf` | 前面有 Cloudflare 時還原訪客真實 IP 的設定 |
+| `demo/nginx-site.conf` | 本機測試用的 nginx 設定(轉導頁 8080 → 首頁 8090、轉導頁 8082 → 首頁 8091) |
+| `demo/site/index.html`                                | 本機測試用的首頁,會顯示收到的參數                                |
+| `tests/`                                              | 自動測試                                                         |
+| `docker/Dockerfile`、`docker-compose.yml`             | 本機一鍵測試                                                     |
+| `deploy.md`                                           | 線上部署教學                                                     |
 
 ### 7.2 常用設定(`config.lua`)
 
-| 設定 | 預設 | 說明 |
-|---|---|---|
-| `slider_score` | 40 | 總分到這裡就出滑塊 |
-| `hard_block_score` | 100 | 伺服器初評到這裡直接 403 |
-| `fallback_seconds` | 3 | 幾秒內判斷不完就當假量;網路慢的使用者多時可拉長到 5–6,設 0 關閉 |
-| `rate_gate_soft` / `rate_gate_hard` | 20 / 60 | 同一段 IP 每分鐘打轉導頁的次數:超過 soft 加 30 分、超過 hard 回 429 |
-| `slider_max_fail` / `slider_fail_window` | 5 / 600 | 同一段 IP 滑塊失敗幾次就當假量 / 計數多久歸零(秒) |
-| `fake_ttl` | 86400 | 假量 cookie 有效秒數(24 小時) |
-| `link_param` / `judge_param` | `link` / `judge` | 帶給首頁的參數名稱 |
-| `pow_bits` / `pow_bits_suspicious` | 15 / 17 | 瀏覽器運算的難度(可疑時加難) |
-| `country_var` | Cloudflare 的國家碼 | 用來比對「IP 國家 vs 瀏覽器時區」;沒用 Cloudflare 時這項不會生效 |
+| 設定                                     | 預設                | 說明                                                                                                                           |
+| ---------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `secret`                                 | 64 碼隨機文字       | 金鑰,替驗證碼蓋章用(跟 HTTPS 無關)。至少 16 碼;上線前換一把自己的,之後每 3 個月換一次(`openssl rand -hex 32` 產生,改完 reload) |
+| `slider_score`                           | 40                  | 總分到這裡就出滑塊                                                                                                             |
+| `hard_block_score`                       | 100                 | 伺服器初評到這裡直接 403                                                                                                       |
+| `fallback_seconds`                       | 3                   | 幾秒內判斷不完就當假量;網路慢的使用者多時可拉長到 5–6,設 0 關閉                                                                |
+| `rate_gate_soft` / `rate_gate_hard`      | 20 / 60             | 同一段 IP 每分鐘打轉導頁的次數:超過 soft 加 30 分、超過 hard 直接給滑塊                                                            |
+| `slider_max_fail` / `slider_fail_window` | 5 / 600 | 同一段 IP + 同一個瀏覽器滑塊失敗幾次就當假量 / 計數多久歸零(秒) |
+| `fake_ttl`                               | 86400               | 假量 cookie 有效秒數(24 小時)                                                                                                  |
+| `pass_ttl` | 1800 | 滑塊通過 cookie 有效秒數(30 分鐘):這段時間同一段 IP 再怎麼頻繁,這個瀏覽器都不會被強制滑塊 |
+| `link_param` / `judge_param`             | `link` / `judge`    | 帶給首頁的參數名稱                                                                                                             |
+| `pow_bits` / `pow_bits_suspicious`       | 15 / 17             | 瀏覽器運算的難度(可疑時加難)                                                                                                   |
+| `country_var` | Cloudflare 的國家碼 | 用來比對「IP 國家 vs 瀏覽器時區」。轉導頁網域放在 Cloudflare 後面時才有(Cloudflare 查 IP 所在國家,用 `CF-IPCountry` 標頭帶過來);沒有這個標頭這項自動跳過 |
 
 ### 7.3 看 log
 
@@ -341,13 +347,16 @@ docker compose up -d --build      # 開起來
 bot_guard verify ip=1.2.3.4 score=40 reasons=zero_outer_window ua=Mozilla/5.0 ...
 ```
 
-| 欄位 | 意思 |
-|---|---|
-| `gate` / `verify` / `slider` / `judge` | 哪個階段:打開轉導頁 / 瀏覽器回報 / 滑塊 / 滑塊失敗到上限被標假量 |
-| `score` | 這個階段的分數(`verify` 是伺服器 + 瀏覽器的總分;`slider` 是 0 通過、1 失敗) |
-| `reasons` | 命中的項目代號,對照 [7.4 分數說明](#74-分數說明);`slider` 的 `human=3` 代表像人手的特徵中了幾項 |
+| 欄位                                   | 意思                                                                                            |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `gate` / `verify` / `slider` / `judge` | 哪個階段:打開轉導頁 / 瀏覽器回報 / 滑塊 / 滑塊失敗到上限被標假量                                |
+| `score`                                | 這個階段的分數(`verify` 是伺服器 + 瀏覽器的總分;`slider` 是 0 通過、1 失敗)                     |
+| `reasons`                              | 命中的項目代號,對照 [7.4 分數說明](#74-分數說明);`slider` 的 `human=3` 代表像人手的特徵中了幾項 |
+| `target` | 只有 `gate` 那行有:這次要轉去的首頁(nginx 的 `$bg_target_url`),`-` 代表沒設 |
 
 3 秒保底是瀏覽器直接轉走的,log 裡看不到;要看首頁收到 `judge=f` 的比例。
+
+log 每次進站約 1 KB,不會自己變小;線上要設定每天輪替、留 14 天自動刪除(`deploy.md` 步驟 3.6、6.1)。
 
 ### 7.4 分數說明
 
@@ -355,32 +364,32 @@ bot_guard verify ip=1.2.3.4 score=40 reasons=zero_outer_window ua=Mozilla/5.0 ..
 
 **門檻**
 
-| 條件 | 結果 |
-|---|---|
-| 伺服器端分數 ≥ 100 | 直接 403 |
-| 同一段 IP 60 秒內打轉導頁超過 60 次 | 429 |
-| 伺服器端分數 ≥ 40 | 運算難度 15 → 17 |
-| 總分(伺服器端 + 瀏覽器端)< 40 | 通過,自動轉到首頁 |
-| 總分 ≥ 40 | 滑動驗證 |
+| 條件                                | 結果              |
+| ----------------------------------- | ----------------- |
+| 伺服器端分數 ≥ 100                  | 直接 403          |
+| 同一段 IP 60 秒內打轉導頁超過 60 次 | 不自動轉頁,一打開直接給滑塊 |
+| 伺服器端分數 ≥ 40                   | 運算難度 15 → 17  |
+| 總分(伺服器端 + 瀏覽器端)< 40       | 通過,自動轉到首頁 |
+| 總分 ≥ 40                           | 滑動驗證          |
 
 **伺服器端(打開轉導頁時,只看 HTTP 請求)**
 
-| 代號 | 分數 | 條件 |
-|---|---|---|
-| `no_ua` | 100 | 沒有 User-Agent |
-| `ai_ua:<名稱>` | 100 | User-Agent 含 AI 爬蟲名稱(下方清單) |
-| `bot_ua:<關鍵字>` | 80 | User-Agent 含一般爬蟲、程式工具的關鍵字(下方清單) |
-| `headless_client_hint` | 80 | `Sec-CH-UA` 含 `Headless` |
-| `non_browser_ua` | 40 | User-Agent 不含 `Mozilla/5.0` |
-| `platform_hint_mismatch` | 40 | Chrome 系瀏覽器回報的作業系統跟 User-Agent 對不上 |
-| `no_accept_language` | 30 | 沒有 `Accept-Language` |
-| `rate_soft` | 30 | 同一段 IP 60 秒內超過 20 次 |
-| `rate_hard` | 200 | 同一段 IP 60 秒內超過 60 次(回 429) |
-| `chromium_without_sec_fetch` | 25 | Chrome 系、HTTPS,但沒有 `Sec-Fetch-Mode` |
-| `accept_without_html` | 20 | `Accept` 沒有 `text/html` |
-| `no_accept_encoding` | 15 | 沒有 `Accept-Encoding` |
-| `chromium_without_client_hints` | 15 | Chrome 系、HTTPS,但沒有 `Sec-CH-UA` |
-| `proxy_headers` | 15 | 有 `Via`、`X-Proxy-ID`、`Proxy-Connection` |
+| 代號                            | 分數 | 條件                                              |
+| ------------------------------- | ---- | ------------------------------------------------- |
+| `no_ua`                         | 100  | 沒有 User-Agent                                   |
+| `ai_ua:<名稱>`                  | 100  | User-Agent 含 AI 爬蟲名稱(下方清單)               |
+| `bot_ua:<關鍵字>`               | 80   | User-Agent 含一般爬蟲、程式工具的關鍵字(下方清單) |
+| `headless_client_hint`          | 80   | `Sec-CH-UA` 含 `Headless`                         |
+| `non_browser_ua`                | 40   | User-Agent 不含 `Mozilla/5.0`                     |
+| `platform_hint_mismatch`        | 40   | Chrome 系瀏覽器回報的作業系統跟 User-Agent 對不上 |
+| `no_accept_language`            | 30   | 沒有 `Accept-Language`                            |
+| `rate_soft`                     | 30   | 同一段 IP 60 秒內超過 20 次                       |
+| `rate_hard` | 0 | 同一段 IP 60 秒內超過 60 次:不加分,直接給滑塊 |
+| `chromium_without_sec_fetch`    | 25   | Chrome 系、HTTPS,但沒有 `Sec-Fetch-Mode`          |
+| `accept_without_html`           | 20   | `Accept` 沒有 `text/html`                         |
+| `no_accept_encoding`            | 15   | 沒有 `Accept-Encoding`                            |
+| `chromium_without_client_hints` | 15   | Chrome 系、HTTPS,但沒有 `Sec-CH-UA`               |
+| `proxy_headers`                 | 15   | 有 `Via`、`X-Proxy-ID`、`Proxy-Connection`        |
 
 - AI 爬蟲清單:GPTBot、ChatGPT-User、OAI-SearchBot、ClaudeBot、Claude-Web、Claude-User、Claude-SearchBot、anthropic-ai、PerplexityBot、Perplexity-User、CCBot、Bytespider、Amazonbot、Applebot-Extended、Google-Extended、GoogleOther、cohere-ai、cohere-training、Diffbot、YouBot、meta-externalagent、meta-externalfetcher、FacebookBot、ImagesiftBot、Timpibot、omgili、AI2Bot、DuckAssistBot、MistralAI-User、PetalBot、Scrapy、Firecrawl、Crawl4AI、Jina、BrightBot、NovaAct。
 - 一般爬蟲 / 工具關鍵字:`bot`、crawl、spider、slurp、headless、phantomjs、selenium、playwright、puppeteer、python、aiohttp、httpx、curl/、wget、go-http、java/、okhttp、node-fetch、undici、axios、libwww、httpclient、PostmanRuntime、insomnia、colly、nutch、lighthouse。
@@ -388,39 +397,39 @@ bot_guard verify ip=1.2.3.4 score=40 reasons=zero_outer_window ua=Mozilla/5.0 ..
 
 **瀏覽器端(轉頁頁面回報的環境資料)**
 
-| 代號 | 分數 | 條件 |
-|---|---|---|
-| `no_signals` | 100 | 沒有回報任何環境資料 |
-| `automation_globals` | 100 | 有自動化工具留下的痕跡(Playwright、Puppeteer、Selenium 等) |
-| `navigator_webdriver` | 80 | 瀏覽器自己標示「被程式控制中」 |
-| `headless_ua` | 80 | User-Agent 含 `headless` |
-| `untrusted_events` | 60 | 頁面上有程式模擬的滑鼠、鍵盤事件 |
-| `webdriver_getter_tampered` | 50 | 「被程式控制」的標示被改寫過(隱藏自動化的外掛常見) |
-| `ua_mismatch` | 50 | 瀏覽器回報的 User-Agent 跟 HTTP 送的不同 |
-| `software_webgl` | 40 | 用軟體畫圖(沒有顯示卡),雲端主機、headless 常見 |
-| `zero_outer_window` | 40 | 視窗外框寬高是 0 |
-| `zero_screen` | 40 | 螢幕寬或高是 0 |
-| `uadata_platform_mismatch` | 40 | 瀏覽器回報的作業系統跟 User-Agent 對不上 |
-| `solved_too_fast` | 40 | 打開到回報不到 0.8 秒(程式才這麼快) |
-| `no_navigator_languages` | 30 | 瀏覽器沒有語言設定 |
-| `missing_window_chrome` | 30 | 說自己是 Chrome 但缺少 Chrome 才有的物件(LINE、FB 等 App 內建瀏覽器也會中,見 7.6) |
-| `permission_inconsistent` | 30 | 通知權限的回報前後矛盾(舊版 headless 的特徵) |
-| `cdp_runtime_enabled` | 25 | 有開發者工具連線的痕跡(自動化工具常見;自己開 F12 也會中,所以分數低) |
-| `timezone_geo_mismatch:<國家>` | 25 | IP 所在國家跟瀏覽器時區對不上(代理常見;需要 Cloudflare 國家碼) |
-| `mobile_ua_without_touch` | 25 | 說自己是手機但不能觸控 |
-| `no_plugins` | 20 | 桌機 Chrome 但沒有任何外掛 |
-| `no_webgl` | 15 | 完全不能畫 3D 圖 |
-| `language_mismatch` | 15 | HTTP 送的語言跟瀏覽器設定的語言不同 |
+| 代號                           | 分數 | 條件                                                                              |
+| ------------------------------ | ---- | --------------------------------------------------------------------------------- |
+| `no_signals`                   | 100  | 沒有回報任何環境資料                                                              |
+| `automation_globals`           | 100  | 有自動化工具留下的痕跡(Playwright、Puppeteer、Selenium 等)                        |
+| `navigator_webdriver`          | 80   | 瀏覽器自己標示「被程式控制中」                                                    |
+| `headless_ua`                  | 80   | User-Agent 含 `headless`                                                          |
+| `untrusted_events`             | 60   | 頁面上有程式模擬的滑鼠、鍵盤事件                                                  |
+| `webdriver_getter_tampered`    | 50   | 「被程式控制」的標示被改寫過(隱藏自動化的外掛常見)                                |
+| `ua_mismatch`                  | 50   | 瀏覽器回報的 User-Agent 跟 HTTP 送的不同                                          |
+| `software_webgl`               | 40   | 用軟體畫圖(沒有顯示卡),雲端主機、headless 常見                                    |
+| `zero_outer_window`            | 40   | 視窗外框寬高是 0                                                                  |
+| `zero_screen`                  | 40   | 螢幕寬或高是 0                                                                    |
+| `uadata_platform_mismatch`     | 40   | 瀏覽器回報的作業系統跟 User-Agent 對不上                                          |
+| `solved_too_fast`              | 40   | 打開到回報不到 0.8 秒(程式才這麼快)                                               |
+| `no_navigator_languages`       | 30   | 瀏覽器沒有語言設定                                                                |
+| `missing_window_chrome`        | 30   | 說自己是 Chrome 但缺少 Chrome 才有的物件(LINE、FB 等 App 內建瀏覽器也會中,見 7.6) |
+| `permission_inconsistent`      | 30   | 通知權限的回報前後矛盾(舊版 headless 的特徵)                                      |
+| `cdp_runtime_enabled`          | 25   | 有開發者工具連線的痕跡(自動化工具常見;自己開 F12 也會中,所以分數低)               |
+| `timezone_geo_mismatch:<國家>` | 25   | IP 所在國家跟瀏覽器時區對不上(代理常見;需要 Cloudflare 國家碼)                    |
+| `mobile_ua_without_touch`      | 25   | 說自己是手機但不能觸控                                                            |
+| `no_plugins`                   | 20   | 桌機 Chrome 但沒有任何外掛                                                        |
+| `no_webgl`                     | 15   | 完全不能畫 3D 圖                                                                  |
+| `language_mismatch`            | 15   | HTTP 送的語言跟瀏覽器設定的語言不同                                               |
 
 **實際例子**(本機測試的 log)
 
-| 來源 | 分數 | 命中項目 | 結果 |
-|---|---|---|---|
-| `GPTBot/1.2` | 伺服器 270 | ai_ua + bot_ua + non_browser_ua + no_accept_language + accept_without_html | 403 |
-| `curl/8.5.0` | 伺服器 170 | bot_ua + non_browser_ua + no_accept_language + accept_without_html | 403 |
-| Playwright 無頭模式 | 伺服器 110 | bot_ua:headless + no_accept_language | 403 |
-| Playwright 有頭模式 | 伺服器 0、瀏覽器 245 | navigator_webdriver + automation_globals + cdp_runtime_enabled + software_webgl | 滑塊 |
-| 一般使用者的瀏覽器 | 預期 0 | — | 約 1 秒後自動轉頁 |
+| 來源                | 分數                 | 命中項目                                                                        | 結果              |
+| ------------------- | -------------------- | ------------------------------------------------------------------------------- | ----------------- |
+| `GPTBot/1.2`        | 伺服器 270           | ai_ua + bot_ua + non_browser_ua + no_accept_language + accept_without_html      | 403               |
+| `curl/8.5.0`        | 伺服器 170           | bot_ua + non_browser_ua + no_accept_language + accept_without_html              | 403               |
+| Playwright 無頭模式 | 伺服器 110           | bot_ua:headless + no_accept_language                                            | 403               |
+| Playwright 有頭模式 | 伺服器 0、瀏覽器 245 | navigator_webdriver + automation_globals + cdp_runtime_enabled + software_webgl | 滑塊              |
+| 一般使用者的瀏覽器  | 預期 0               | —                                                                               | 約 1 秒後自動轉頁 |
 
 最後一列是預期值;上線初期請看 log 裡真實使用者的分數,有常見誤判再調整。
 
@@ -428,13 +437,13 @@ bot_guard verify ip=1.2.3.4 score=40 reasons=zero_outer_window ua=Mozilla/5.0 ..
 
 先過基本檢查,任一項不符就失敗(log 代號在括號裡):
 
-| 檢查 | 條件 |
-|---|---|
-| 位置(`miss`) | 放開的位置跟目標差距不超過滑軌長度的 3.5% |
-| 點數(`point_count`) | 軌跡 8–1000 個點 |
-| 一致(`inconsistent`) | 回報的終點跟軌跡算出來的一致 |
-| 時間(`duration`、`time_order`) | 拖曳 0.25–30 秒,時間不能倒退 |
-| 格式(`bad_input`、`bad_point`、`too_few_samples`) | 資料格式正確、有效樣本至少 5 個 |
+| 檢查                                              | 條件                                      |
+| ------------------------------------------------- | ----------------------------------------- |
+| 位置(`miss`)                                      | 放開的位置跟目標差距不超過滑軌長度的 3.5% |
+| 點數(`point_count`)                               | 軌跡 8–1000 個點                          |
+| 一致(`inconsistent`)                              | 回報的終點跟軌跡算出來的一致              |
+| 時間(`duration`、`time_order`)                    | 拖曳 0.25–30 秒,時間不能倒退              |
+| 格式(`bad_input`、`bad_point`、`too_few_samples`) | 資料格式正確、有效樣本至少 5 個           |
 
 再看 4 個「像人手」的特徵,至少中 3 個才通過(log 記 `human=中了幾個`):
 
@@ -443,17 +452,18 @@ bot_guard verify ip=1.2.3.4 score=40 reasons=zero_outer_window ua=Mozilla/5.0 ..
 3. 每個點之間的時間間隔不規律
 4. 先加速後減速(最快的那段在中間,不在頭尾)
 
-同一段 IP 失敗 5 次就不再給滑塊,直接標成假量轉走;計數從第一次失敗起算 10 分鐘後歸零。
+同一段 IP 的同一個瀏覽器(User-Agent)失敗 5 次就不再給滑塊,直接標成假量轉走;計數從第一次失敗起算 10 分鐘後歸零。只算同一個瀏覽器:手機網路很多人共用同一段 IP,別人滑錯不會連累你。
 
 ### 7.6 限制與建議
 
 - **防線是多項疊加**:瀏覽器的資料是瀏覽器自己回報的,高手可以偽造;滑塊也能用程式模擬人手拖曳通過(測試裡就做得到)。這套擋的是不肯花功夫的機器程式,不是專門針對這個網站寫的程式。
-- **首頁不檢查**:知道首頁網址的人可以直接打開首頁,`judge=f` 也可以被刪掉。統計時把「沒有 `link`」和「`judge=f`」一起排除。
+- **首頁不檢查**:知道首頁網址的人可以直接打開首頁,`judge=f` 也可以被刪掉。統計時把「沒有 `link`」(沒經過轉導頁)和「`judge=f`」(假量)一起排除。
+- **判斷程式掛掉的期間沒有判斷**:nginx 保底把人直接帶到首頁,網址有 `link` 但不會有 `judge`,在首頁看起來跟正常流量一樣(包括機器程式)。要知道有沒有發生過,看 nginx 的 error log 有沒有 `connect() to 127.0.0.1:8081 failed`。
 - **來源(Referer)的例外**:轉導頁是 HTTPS、首頁是 HTTP 時,瀏覽器不送來源;判斷程式掛掉、由 nginx 直接轉時,來源是訪客點連結的那個網站。訪客更早是從哪個網站點進轉導頁的,首頁看不到。
 - **網路慢的真人可能被標假量**:3 秒內等不到結果就會被標 `judge=f`。上線初期看首頁收到 `judge=f` 的比例,偏高時拉長 `fallback_seconds`。
 - **LINE、FB 等 App 內建瀏覽器**:會中 `missing_window_chrome`(+30),單獨不會出滑塊,再加一項就會。目前不改,上線後看 log 裡這項的比例再決定。
-- **行動網路共用 IP**:同一段 IP 每分鐘超過 20 次就加分。活動連結短時間大量擴散時可能誤擋,看 log 裡 `rate_soft` / `rate_hard` 調整設定。
-- **前面有 CDN / 負載平衡器**:nginx 一定要設定還原真實 IP(`deploy.md` 有寫),不然所有人都是同一個 IP,很快就全部 429。
+- **行動網路共用 IP**:同一段 IP 每分鐘超過 20 次就加分、超過 60 次一打開就是滑塊(不會被整段擋掉,真人滑過就能進首頁)。活動連結短時間大量擴散時可能讓很多真人多滑一次,看 log 裡 `rate_soft` / `rate_hard` 調整設定。
+- **前面有 Cloudflare**:nginx 一定要還原真實 IP(`nginx/cloudflare-realip.conf`,`deploy.md` 步驟 3.5),不然所有人都是 Cloudflare 的 IP,很快就全部被當成太頻繁、一打開都是滑塊;SSL 模式要用 Full (strict)。
 - **HTTP 部署少兩項檢查**:`Sec-Fetch-*`、`Sec-CH-UA` 只在 HTTPS 檢查。
 - **不檢查 IP 清單**:資料中心、代理的 IP 清單要一直更新,目前不做;代理改靠「IP 國家 vs 時區」(需要 Cloudflare)。要加回可參考 git 第一個 commit(`2a8e517`)。
 - **會擋搜尋引擎**:轉導頁網域不會被 Google 收錄(首頁不受影響)。
