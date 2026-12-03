@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<!-- 首頁網址:判定完轉過去的地方(可以有路徑,不能有 ? 或 #)。OpenResty 啟動時讀這一行,改完要 reload。
+     nginx 轉導頁 server 裡的 $bg_target_url 要改成一樣(OpenResty 掛掉時直接轉過去用)。
+     目前是本機 Docker 測試用的值,上線前改成正式首頁。 -->
+<meta name="bg-target" content="http://localhost:8090/">
 <title>正在前往首頁…</title>
 <link rel="stylesheet" href="/gate-assets/gate.css">
 </head>

@@ -50,7 +50,7 @@ function _M.unpack(token)
     return t
 end
 
--- ── 用戶識別:IP 區段 + UA 雜湊(cookie 綁定用) ─────────────
+-- ── 用戶識別:IP 區段 + UA 雜湊(challenge、滑塊 token 綁定用;IP 區段也用在頻率限制) ─
 -- IPv4 取 /24、IPv6 取 /64,手機切換基地台時較不會失效
 function _M.ip_bucket()
     local b = ngx.var.binary_remote_addr or ""
@@ -78,20 +78,6 @@ function _M.incr(dict_name, key, ttl)
     return v or 0
 end
 
--- 只允許站內相對路徑,避免 open redirect
--- 1. 擋所有控制字元(%c = 0x00–0x1F、0x7F):瀏覽器解析網址時會刪掉 Tab / 換行,
---    "/\t/evil.com" 會變成 "//evil.com" 而跳到外站
--- 2. 擋反斜線:瀏覽器把 "\" 當成 "/","/\evil.com" 一樣會變成外站
--- 3. 擋轉頁本身(/go、/go?…)與 /bg/ 驗證端點,避免導回轉頁形成迴圈;
---    /gossip 這類只是開頭相同的正常路徑要放行
-function _M.safe_path(r)
-    if type(r) ~= "string" or r == "" then return "/" end
-    if r:sub(1, 1) ~= "/" or r:sub(1, 2) == "//" or r:find("[%c\\]") then return "/" end
-    local head = r:sub(1, 4)
-    if r == "/go" or head == "/go?" or head == "/go#" or head == "/bg/" then return "/" end
-    return r:sub(1, 512)
-end
-
 -- 是否為 HTTPS。前面有 TLS 終結的 LB / CDN 時,nginx 看到的 scheme 是 http,
 -- 要開 trust_forwarded_proto 改讀 X-Forwarded-Proto。
 -- 預設不信任:這個標頭用戶端可以自己帶,偽造成 http 就能避開 HTTPS 才做的評分項目
@@ -100,60 +86,6 @@ function _M.is_https()
     if cfg.trust_forwarded_proto then
         local p = ngx.var.http_x_forwarded_proto
         return p ~= nil and p:lower() == "https"
-    end
-    return false
-end
-
--- ── IPv4 CIDR 清單(依第一個 octet 分桶) ───────────────────
-local function ip4_to_int(ip)
-    local a, b, c, d = ip:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
-    if not a then return nil end
-    a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
-    if a > 255 or b > 255 or c > 255 or d > 255 then return nil end
-    return ((a * 256 + b) * 256 + c) * 256 + d
-end
-
-function _M.load_cidrs(path)
-    local list, count = {}, 0
-    local f = io.open(path, "r")
-    if not f then
-        ngx.log(ngx.WARN, "bot_guard: cannot open list ", path)
-        return list, 0
-    end
-    for line in f:lines() do
-        line = line:gsub("#.*", ""):match("^%s*(.-)%s*$")
-        local ip, bits = line:match("^([%d%.]+)/(%d+)$")
-        if not ip then
-            ip = line:match("^([%d%.]+)$")
-            bits = ip and "32"
-        end
-        local n = ip and ip4_to_int(ip)
-        bits = tonumber(bits)
-        if n and bits and bits >= 0 and bits <= 32 then
-            local size  = 2 ^ (32 - bits)
-            local net   = n - (n % size)
-            local first = math.floor(net / 16777216)
-            local last  = math.floor((net + size - 1) / 16777216)
-            for o = first, last do
-                list[o] = list[o] or {}
-                local bucket = list[o]
-                bucket[#bucket + 1] = { net, size }
-            end
-            count = count + 1
-        end
-    end
-    f:close()
-    return list, count
-end
-
-function _M.cidr_match(list, ip)
-    local n = ip and ip4_to_int(ip)
-    if not n then return false end
-    local bucket = list[math.floor(n / 16777216)]
-    if not bucket then return false end
-    for i = 1, #bucket do
-        local e = bucket[i]
-        if n >= e[1] and n < e[1] + e[2] then return true end
     end
     return false
 end

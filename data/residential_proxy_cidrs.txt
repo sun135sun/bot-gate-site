@@ -1,5 +1,0 @@
-# 住宅代理出口(命中 +60 分)。住宅代理用的是一般家用 IP,公開清單幾乎抓不到,
-# 實務上需要商業 IP 情資(例如 IPinfo privacy / Spur / IPQualityScore 等的 residential proxy 標記),
-# 由排程匯出成 CIDR 寫入此檔後 reload nginx。
-# 以下為文件保留網段,僅示範格式:
-203.0.113.0/24

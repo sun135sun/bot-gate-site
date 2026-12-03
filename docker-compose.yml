@@ -1,0 +1,53 @@
+# 本機一鍵測試(說明見 README「本機測試(Docker)」),架構跟線上一樣:
+#   web     = 一般 nginx(模擬既有 nginx):8080 當轉導頁網域、8090 當首頁網域
+#   sidecar = 旁掛 OpenResty(轉導頁的判斷),共用 web 的網路,跟線上一樣只聽 127.0.0.1:8081
+#   只開站:      docker compose up --build   → 轉導頁 http://localhost:8080/?from=Qaws1
+#   跑全部測試:  docker compose --profile test up --build --force-recreate --abort-on-container-exit --exit-code-from test
+# --force-recreate 讓 OpenResty 每次重開:頻率限制、滑塊失敗次數存在 shared dict,
+# 不重開的話 60 秒內重跑會被上一輪的頻率測試擋成 429
+
+x-env: &env
+  # 固定金鑰只給本機用;正式環境一定要換成 openssl rand -hex 32 產生的值
+  # (首頁網址寫在 sidecar/html/gate.html 的 bg-target,本機用 8090 代替)
+  BOTGUARD_SECRET: ${BOTGUARD_SECRET:-local-test-only-secret-0123456789abcdef}
+
+services:
+  web:
+    image: nginx:1.27-alpine
+    ports:
+      - "8080:8080"
+      - "8090:8090"
+    volumes:
+      - ./nginx/bot-gate-upstream.conf:/etc/nginx/conf.d/bot-gate-upstream.conf:ro
+      - ./nginx/bot-gate.conf:/etc/nginx/snippets/bot-gate.conf:ro
+      - ./demo/nginx-site.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./demo/site:/usr/share/nginx/html:ro
+    healthcheck:
+      # 經過 nginx → OpenResty,兩邊都起來才算好
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/gate-assets/gate.css"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  sidecar:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    network_mode: "service:web"
+    environment: *env
+
+  test:
+    profiles: ["test"]
+    image: mcr.microsoft.com/playwright/python:v1.49.1-noble
+    depends_on:
+      web:
+        condition: service_healthy
+    environment: *env
+    volumes:
+      - ./tests:/tests:ro
+    working_dir: /tests
+    # 先跑 Playwright,頻率限制測試在 test_smoke.py 最後,避免影響其他測試
+    command: >
+      sh -c "pip install -q --root-user-action=ignore playwright==1.49.1 &&
+             echo '== Playwright' && xvfb-run -a python test_playwright.py http://web:8080/ &&
+             echo '== HTTP' && python test_smoke.py http://web:8080"

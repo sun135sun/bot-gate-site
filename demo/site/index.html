@@ -2,8 +2,6 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<!-- 必須是 head 第一個 script,且同步載入 -->
-<script src="/gate-assets/home-guard.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>範例網站|首頁</title>
 <style>
@@ -30,13 +28,20 @@
 <header><i></i>範例網站</header>
 <section class="hero">
   <h1>歡迎來到首頁</h1>
-  <p>你已通過轉頁檢查。這個頁面受 OpenResty 保護,沒有有效通行 cookie 的請求都會先被導到轉頁。</p>
+  <p>這是首頁網域(跟轉導頁不同網域),不做任何檢查。轉導頁判定完會把參數帶過來,首頁端可以用 <code>judge=f</code> 自己決定要怎麼處理。</p>
 </section>
 <section class="grid">
-  <article><h2>最新消息</h2><p>把你的內容放在這裡。</p></article>
-  <article><h2>熱門商品</h2><p>首頁與其他頁面都在同一層保護之下。</p></article>
-  <article><h2>聯絡我們</h2><p>通行 cookie 預設 6 小時有效,綁定 IP 區段與 UA。</p></article>
+  <article><h2>from</h2><p id="p-from">—</p></article>
+  <article><h2>link</h2><p id="p-link">—</p></article>
+  <article><h2>judge</h2><p id="p-judge">—</p></article>
 </section>
+<script>
+  // 範例:把轉導頁帶來的參數顯示出來
+  const q = new URLSearchParams(location.search);
+  for (const k of ['from', 'link', 'judge']) {
+    document.getElementById('p-' + k).textContent = q.get(k) ?? '(沒有)';
+  }
+</script>
 <footer>© 範例網站</footer>
 </body>
 </html>

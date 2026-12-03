@@ -1,0 +1,23 @@
+# 旁掛 OpenResty 的 systemd 服務。複製到 /etc/systemd/system/bot-gate.service
+# 假設:sidecar/ 放在 /opt/bot-gate/、金鑰在 /etc/bot-gate.env、OpenResty 指令在 /usr/bin/openresty(官方套件的位置)
+[Unit]
+Description=bot-gate sidecar (OpenResty)
+After=network.target
+# 先起來再起 nginx:nginx 先起來的話,這段時間的 /bg/check 會 fail-open 放行
+Before=nginx.service
+
+[Service]
+Type=simple
+User=botgate
+Group=botgate
+EnvironmentFile=/etc/bot-gate.env
+# -e:在讀設定檔前就改用自己的 error log,不然非 root 會因為寫不進編譯時預設的 log 路徑而出 alert
+ExecStartPre=/usr/bin/openresty -p /opt/bot-gate/ -c conf/nginx.conf -e logs/error.log -t -q
+ExecStart=/usr/bin/openresty -p /opt/bot-gate/ -c conf/nginx.conf -e logs/error.log -g "daemon off;"
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

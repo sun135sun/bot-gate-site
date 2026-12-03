@@ -18,14 +18,28 @@ function _M.init(prefix)
     if not cfg.secret or #cfg.secret < 16 then
         -- 在 master 產生,fork 出來的 worker 共用同一把
         cfg.secret = rstr.to_hex(require("resty.random").bytes(32))
-        ngx.log(ngx.WARN, "bot_guard: BOTGUARD_SECRET not set, using a random secret (cookies reset on restart)")
+        ngx.log(ngx.WARN, "bot_guard: BOTGUARD_SECRET not set, using a random secret (pending challenges reset on restart)")
     end
-
-    score.load_lists(prefix)
 
     local f = assert(io.open(prefix .. "html/gate.html", "r"))
     TEMPLATE = f:read("*a")
     f:close()
+
+    -- 首頁網址寫在 gate.html 的 <meta name="bg-target" content="…">。
+    -- 可以有路徑,不能有參數或 #(參數由轉導頁接上去;nginx 的保底轉址也是直接接 ?參數)。
+    -- 只有網域時補一個 /,讓網址統一成 https://網域/?參數
+    local t = TEMPLATE:match('<meta%s+name="bg%-target"%s+content="([^"]*)"') or ""
+    if not t:match("^https?://[^/?#]+[^?#]*$") then
+        error('bot_guard: gate.html 的 <meta name="bg-target" content="…"> 要設成首頁網址,'
+              .. '例如 https://www.example.com/(不能有 ? 或 #),目前是:' .. t)
+    end
+    if not t:match("^https?://[^/]+/") then t = t .. "/" end
+    cfg.target_url = t
+    -- 範例值沒改就上線的話,所有訪客都會被轉到 localhost
+    if t:match("^https?://localhost[:/]") or t:match("^https?://127%.") then
+        ngx.log(ngx.WARN, "bot_guard: 首頁網址是本機位址 ", t, ",上線前要改 gate.html 的 bg-target")
+    end
+    ngx.log(ngx.NOTICE, "bot_guard: 首頁網址 ", t)
 end
 
 ---------------------------------------------------------------------------
@@ -87,85 +101,66 @@ local function pow_ok(id, nonce, bits)
     return leading_zero_bits(sha:final()) >= bits
 end
 
-local function cookie_attrs()
-    return util.is_https() and "; Path=/; SameSite=Lax; Secure" or "; Path=/; SameSite=Lax"
+-- 訪客點的轉導頁網址(request_uri)。只接受 / 開頭、沒有控制字元的路徑,其他一律當成 /
+local function clean_uri(r)
+    if type(r) ~= "string" or r:sub(1, 1) ~= "/" or r:find("%c") then return "/" end
+    return r:sub(1, 2048)
 end
 
-local function clear_flag_cookie()
-    return cfg.flag_cookie .. "=; Max-Age=0" .. cookie_attrs()
-end
-
-local function set_pass_cookie()
-    local tok = util.pack({
-        k  = "pass",
-        e  = ngx.time() + cfg.pass_ttl,
-        ip = util.ip_bucket(),
-        ua = util.ua_hash(),
-    })
-    ngx.header["Set-Cookie"] = {
-        cfg.cookie_name .. "=" .. tok .. "; Max-Age=" .. cfg.pass_ttl .. "; HttpOnly" .. cookie_attrs(),
-        clear_flag_cookie(),   -- 通過驗證就清掉「未驗證」標記
-    }
-end
-
-local function new_slider()
-    local id     = util.rand_id()
-    local target = math.floor((0.35 + util.rand_float() * 0.5) * 10000) / 10000
-    ngx.shared.bg_nonce:set("sl:" .. id, target, cfg.slider_ttl)
-    return {
-        action = "slider",
-        sid    = util.pack({ k = "sl", id = id, ip = util.ip_bucket(), ua = util.ua_hash(), t = ngx.now() }),
-        target = target,
-    }
+-- 轉到首頁的網址:首頁網址(target_url)+ 轉導頁連結的參數 + link + (被標記時)judge=f
+-- 1. 首頁網址固定用設定值,轉導頁的路徑不接過去(轉導頁的 /index.html 不是首頁的路徑),
+--    所以也不會被拿去轉到別的網站(open redirect)
+-- 2. 帶過去的參數先拿掉 link、judge:避免重複,也避免有人自己在連結上帶 judge=…
+-- 3. link 放訪客點的轉導頁連結,完全照原樣(含 scheme、host、路徑、所有參數),首頁拿來算來源流量
+local function landing_url(r, judged)
+    r = clean_uri(r)
+    local strip = { [cfg.link_param] = true, [cfg.judge_param] = true }
+    local keep = {}
+    for piece in (r:match("%?([^#]*)") or ""):gmatch("[^&]+") do
+        if not strip[ngx.unescape_uri(piece:match("^[^=]*"))] then keep[#keep + 1] = piece end
+    end
+    local link = (util.is_https() and "https://" or "http://") .. (ngx.var.http_host or "") .. r
+    keep[#keep + 1] = cfg.link_param .. "=" .. ngx.escape_uri(link)
+    if judged then keep[#keep + 1] = cfg.judge_param .. "=f" end
+    return cfg.target_url .. "?" .. table.concat(keep, "&")
 end
 
 local function same_client(t)
     return t.ip == util.ip_bucket() and t.ua == util.ua_hash()
 end
 
----------------------------------------------------------------------------
--- location / :需要通行 cookie
----------------------------------------------------------------------------
-function _M.protect()
-    local tok = ngx.var["cookie_" .. cfg.cookie_name]
-    local p = tok and util.unpack(tok)
-    if p and p.k == "pass" and type(p.e) == "number" and p.e > ngx.time() and same_client(p) then
-        -- 已驗證:若殘留「未驗證」標記就順手清掉
-        if ngx.var["cookie_" .. cfg.flag_cookie] then
-            ngx.header["Set-Cookie"] = clear_flag_cookie()
-        end
-        return
-    end
+-- r(轉導頁連結)簽在 token 裡,不相信前端回傳的網址
+local function new_slider(r)
+    local id     = util.rand_id()
+    local target = math.floor((0.35 + util.rand_float() * 0.5) * 10000) / 10000
+    ngx.shared.bg_nonce:set("sl:" .. id, target, cfg.slider_ttl)
+    return {
+        action = "slider",
+        sid    = util.pack({ k = "sl", id = id, ip = util.ip_bucket(), ua = util.ua_hash(), t = ngx.now(), r = r }),
+        target = target,
+    }
+end
 
-    -- 保底轉頁:轉頁 N 秒內沒判定完,帶 bg_t 暫行憑證進來 → 標記為未驗證流量
-    local bt = ngx.var.arg_bg_t
-    if bt then
-        local pv = util.unpack(ngx.unescape_uri(bt))
-        if pv and pv.k == "prov" and type(pv.e) == "number" and pv.e > ngx.time()
-           and same_client(pv)
-           and (ngx.req.is_internal()
-                or ngx.shared.bg_nonce:add("prov:" .. pv.id, true, cfg.provisional_ttl)) then
-            ngx.header["Cache-Control"] = "no-store"
-            ngx.header["X-Robots-Tag"]  = "noindex, nofollow"
-            ngx.header["Set-Cookie"]    = cfg.flag_cookie .. "=unverified; Max-Age=60" .. cookie_attrs()
-            log_decision("provisional", -1, { "timeout_fallback" })
-            if cfg.provisional_serve_real then return end
-            return ngx.exec("/_unverified.html")
-        end
-    end
-
-    ngx.header["Cache-Control"] = "no-store"
-    return ngx.redirect("/go?r=" .. ngx.escape_uri(ngx.var.request_uri), 302)
+-- 假量 cookie:轉導頁的 JS 判定假量(3 秒沒判定完、滑塊失敗到上限)時寫入,伺服器只讀。
+-- 不簽章:有這張 cookie 只會讓自己多一道滑塊,偽造沒有好處
+local function has_fake_cookie()
+    return ngx.var["cookie_" .. cfg.fake_cookie] ~= nil
 end
 
 ---------------------------------------------------------------------------
--- /go :轉頁
+-- 轉導頁(轉導頁網域的每個路徑都是轉頁)
+-- 1. 伺服器端初評 >= hard_block_score → 403(頻率超限 429)
+-- 2. 有假量 cookie → 不跑自動判斷,頁面一打開就是滑塊
+-- 3. 其他 → 轉頁頁面(PoW + 環境偵測,結果送 /bg/verify)
+-- 頁面裡另外放「首頁 + judge=f」的網址:3 秒內沒判定完時由 JS 直接轉過去,不再經過伺服器
+-- (會超時通常就是伺服器或網路慢,這時候再打一次伺服器也一樣慢)
 ---------------------------------------------------------------------------
 function _M.gate()
     ngx.header["Cache-Control"] = "no-store"
     ngx.header["X-Robots-Tag"]  = "noindex, nofollow"
 
     local ss, why, rate_limited = score.server_score()
+    if has_fake_cookie() then why[#why + 1] = "fake_cookie" end
     log_decision("gate", ss, why)
 
     if ss >= cfg.hard_block_score then
@@ -182,32 +177,26 @@ function _M.gate()
         return ngx.exit(ngx.OK)
     end
 
-    -- 已有效通行就直接放行
-    local tok = ngx.var["cookie_" .. cfg.cookie_name]
-    local p = tok and util.unpack(tok)
-    local r = util.safe_path(ngx.var.arg_r and ngx.unescape_uri(ngx.var.arg_r))
-    if p and p.k == "pass" and type(p.e) == "number" and p.e > ngx.time() and same_client(p) then
-        return ngx.redirect(r, 302)
+    local r = clean_uri(ngx.var.request_uri)
+    local data = {
+        jf = landing_url(r, true),
+        fb = cfg.fallback_seconds,
+        fk = { n = cfg.fake_cookie, ttl = cfg.fake_ttl },
+    }
+    if has_fake_cookie() then
+        data.sl = new_slider(r)
+    else
+        local id = util.rand_id()
+        data.id  = id
+        data.d   = (ss >= cfg.slider_score) and cfg.pow_bits_suspicious or cfg.pow_bits
+        data.c   = util.pack({
+            k = "ch", id = id, ip = util.ip_bucket(), ua = util.ua_hash(),
+            t = ngx.now(), ss = ss, d = data.d, r = r,
+        })
     end
 
-    local id   = util.rand_id()
-    local bits = (ss >= cfg.slider_score) and cfg.pow_bits_suspicious or cfg.pow_bits
-    local challenge = util.pack({
-        k = "ch", id = id, ip = util.ip_bucket(), ua = util.ua_hash(),
-        t = ngx.now(), ss = ss, d = bits,
-    })
-
-    -- 保底用的一次性暫行憑證(只在 fallback_seconds 到期仍未判定時使用)
-    local prov = cfg.fallback_seconds > 0 and util.pack({
-        k = "prov", id = id, ip = util.ip_bucket(), ua = util.ua_hash(),
-        e = ngx.time() + cfg.provisional_ttl,
-    }) or nil
-
-    local data = (cjson.encode({
-        c = challenge, id = id, d = bits, r = r,
-        p = prov, fb = cfg.fallback_seconds,
-    }):gsub("<", "\\u003c"))
-    local html = TEMPLATE:gsub("__BG_DATA__", function() return data end)
+    local json = (cjson.encode(data):gsub("<", "\\u003c"))
+    local html = TEMPLATE:gsub("__BG_DATA__", function() return json end)
 
     ngx.header.content_type = "text/html; charset=utf-8"
     ngx.print(html)
@@ -234,9 +223,13 @@ function _M.verify()
         return json_out({ action = "reload" }, 409)
     end
 
+    local r = clean_uri(ch.r)
+    -- 有假量 cookie 一律滑塊(正常流程不會走到這裡,轉頁頁面直接給滑塊;這裡擋直接打 API 的)
+    if has_fake_cookie() then return json_out(new_slider(r)) end
+
     if not pow_ok(ch.id, j.n, ch.d) then
         log_decision("verify", -1, { "bad_pow" })
-        return json_out(new_slider())
+        return json_out(new_slider(r))
     end
 
     local cs, why = score.client_score(j.s, age)
@@ -244,17 +237,25 @@ function _M.verify()
     log_decision("verify", total, why)
 
     if total < cfg.slider_score then
-        set_pass_cookie()
-        return json_out({ action = "go", url = util.safe_path(j.r), delay = 1200 })
+        return json_out({ action = "go", url = landing_url(r, false), delay = 1200 })
     end
 
     -- 可疑:不自動轉頁、不給「立即前往」,改滑動驗證
-    return json_out(new_slider())
+    return json_out(new_slider(r))
 end
 
 ---------------------------------------------------------------------------
 -- /bg/slider :滑動驗證
+-- 1. 通過 → 轉到首頁 + link(轉導頁的 JS 會清掉假量 cookie)
+-- 2. 失敗 → 計一次失敗(同一 IP 區段,從第一次失敗起算 slider_fail_window 秒),給新目標
+-- 3. 失敗次數到 slider_max_fail → 不再給滑塊,轉到首頁 + link + judge=f(JS 會寫假量 cookie)
+--    計數放伺服器端:放在頁面裡的話重新整理就歸零了
 ---------------------------------------------------------------------------
+local function slider_judge(r)
+    log_decision("judge", -1, { "slider_max_fail" })
+    return json_out({ ok = false, action = "judge", url = landing_url(r, true) })
+end
+
 function _M.slider()
     local j = read_json()
     if not j then return json_out({ ok = false, action = "block" }, 400) end
@@ -263,17 +264,16 @@ function _M.slider()
     if not (st and st.k == "sl" and same_client(st)) then
         return json_out({ ok = false, action = "reload" }, 400)
     end
+    local r = clean_uri(st.r)
 
     local bucket = util.ip_bucket()
     local fails  = ngx.shared.bg_rate:get("sf:" .. bucket) or 0
-    if fails >= cfg.slider_max_fail then
-        return json_out({ ok = false, action = "block", msg = "嘗試次數過多,請稍後再試" }, 429)
-    end
+    if fails >= cfg.slider_max_fail then return slider_judge(r) end
 
     local dict   = ngx.shared.bg_nonce
     local target = dict:get("sl:" .. st.id)
     if not target then
-        local nxt = new_slider()
+        local nxt = new_slider(r)
         nxt.ok, nxt.msg = false, "驗證已逾時,請再滑一次"
         return json_out(nxt)
     end
@@ -283,12 +283,13 @@ function _M.slider()
     log_decision("slider", ok and 0 or 1, { why })
 
     if ok then
-        set_pass_cookie()
-        return json_out({ ok = true, url = util.safe_path(j.r) })
+        return json_out({ ok = true, url = landing_url(r, false) })
     end
 
-    util.incr("bg_rate", "sf:" .. bucket, cfg.slider_fail_window)
-    local nxt = new_slider()
+    if util.incr("bg_rate", "sf:" .. bucket, cfg.slider_fail_window) >= cfg.slider_max_fail then
+        return slider_judge(r)
+    end
+    local nxt = new_slider(r)
     nxt.ok, nxt.msg = false, "驗證未通過,請再試一次"
     return json_out(nxt)
 end

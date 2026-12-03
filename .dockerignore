@@ -1,0 +1,6 @@
+.git
+sidecar/logs
+tests
+demo
+nginx
+*.md

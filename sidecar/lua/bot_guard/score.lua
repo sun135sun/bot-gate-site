@@ -4,15 +4,6 @@ local util = require "bot_guard.util"
 
 local _M = {}
 
-local DC_LIST, RESI_LIST = {}, {}
-
-function _M.load_lists(prefix)
-    local n1, n2
-    DC_LIST, n1   = util.load_cidrs(prefix .. cfg.datacenter_list)
-    RESI_LIST, n2 = util.load_cidrs(prefix .. cfg.resi_proxy_list)
-    ngx.log(ngx.NOTICE, "bot_guard: loaded ", n1, " datacenter / ", n2, " residential-proxy ranges")
-end
-
 -- 自報身分的 AI 爬蟲 / AI 助理抓取器
 local AI_UA = {
     "gptbot", "chatgpt%-user", "oai%-searchbot", "claudebot", "claude%-web", "claude%-user",
@@ -94,11 +85,6 @@ function _M.server_score()
     if hv(h, "via") or hv(h, "x-proxy-id") or hv(h, "proxy-connection") then
         add(15, "proxy_headers")
     end
-
-    -- IP 信譽
-    local ip = ngx.var.remote_addr
-    if util.cidr_match(DC_LIST, ip) then add(40, "datacenter_ip") end
-    if util.cidr_match(RESI_LIST, ip) then add(60, "residential_proxy_ip") end
 
     -- 頻率
     -- 第三個回傳值 rate_limited:呼叫端只在頻率超限時回 429,其他封鎖一律 403。

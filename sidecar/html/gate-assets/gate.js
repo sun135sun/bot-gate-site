@@ -18,14 +18,16 @@
   watch('mousemove', 'mm'); watch('pointerdown', 'pd'); watch('keydown', 'kd');
   watch('touchstart', 'ts'); watch('scroll', 'sc');
 
-  // ── 三秒保底:還沒判定完就帶「暫行憑證」進首頁,首頁會自動關閉 ──
-  if (data.p && data.fb > 0) {
-    setTimeout(() => {
-      if (decided) return;
-      const sep = data.r.includes('?') ? '&' : '?';
-      location.replace(data.r + sep + 'bg_t=' + encodeURIComponent(data.p));
-    }, data.fb * 1000);
-  }
+  // ── 假量 cookie:被判成假量時寫入,下次來轉導頁伺服器會直接給滑塊;滑塊通過就清掉 ──
+  const secure = location.protocol === 'https:' ? '; Secure' : '';
+  const markFake = () => {
+    document.cookie = `${data.fk.n}=1; Max-Age=${data.fk.ttl}; Path=/; SameSite=Lax${secure}`;
+  };
+  const clearFake = () => {
+    document.cookie = `${data.fk.n}=; Max-Age=0; Path=/; SameSite=Lax${secure}`;
+  };
+  // 被判成假量:寫 cookie,轉到「首頁 + link + judge=f」
+  const goJudged = (url) => { markFake(); location.replace(url); };
 
   // ── SHA-256(純 JS,http 環境也能用) ──────────────────────────
   const K = new Uint32Array([
@@ -233,19 +235,29 @@
     return x;
   }
 
+  // 事件實際發生的時間。合併送出的移動事件(getCoalescedEvents)各有自己的 timeStamp,
+  // 用處理當下的 performance.now() 會整批同一個時間,伺服器算速度、取樣間隔會失真。
+  // 舊瀏覽器的 timeStamp 是 1970 年起算的毫秒數(跟 performance.now() 不同基準),那種就退回 performance.now()
+  const evTime = (e) => {
+    const now = performance.now();
+    return e.timeStamp > 0 && e.timeStamp <= now + 1000 ? e.timeStamp : now;
+  };
+
   let drag = null;
   knob.addEventListener('pointerdown', (e) => {
     if (!slide || track.classList.contains('busy')) return;
     e.preventDefault();
     knob.setPointerCapture(e.pointerId);
-    drag = { sx: e.clientX, sy: e.clientY, t0: performance.now(), pts: [[0, 0, 0]], x: 0 };
+    drag = { sx: e.clientX, sy: e.clientY, t0: evTime(e), pts: [[0, 0, 0]], x: 0 };
     $('sliderMsg').textContent = '';
   });
   knob.addEventListener('pointermove', (e) => {
     if (!drag) return;
     const list = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     for (const p of (list.length ? list : [e])) {
-      const pt = [Math.round(performance.now() - drag.t0),
+      // 時間不能比上一點早:伺服器看到時間倒退會直接判失敗(time_order)
+      const last = drag.pts[drag.pts.length - 1][0];
+      const pt = [Math.max(last, Math.round(evTime(p) - drag.t0)),
                   Math.round(p.clientX - drag.sx), Math.round(p.clientY - drag.sy)];
       // 上限 900 點(伺服器收 1000 點內)。滿了以後改成覆寫最後一點,
       // 讓終點一直跟著游標;不然 1000Hz 滑鼠拖約 1 秒就滿,伺服器比對終點會判成 inconsistent
@@ -263,8 +275,9 @@
     track.classList.add('busy');
     $('sliderMsg').textContent = '驗證中…';
     try {
-      const res = await post('/bg/slider', { sid: slide.sid, x: ratio, w: r, track: d.pts, r: data.r });
+      const res = await post('/bg/slider', { sid: slide.sid, x: ratio, w: r, track: d.pts });
       if (res.ok) {
+        clearFake();
         $('slider').hidden = true;
         setState('ok');
         $('title').textContent = '驗證完成';
@@ -272,6 +285,8 @@
         setTimeout(() => location.replace(res.url || '/'), 500);
         return;
       }
+      // 失敗次數到上限:當成假量
+      if (res.action === 'judge') { goJudged(res.url); return; }
       if (res.action === 'block') { $('slider').hidden = true; fail(res.msg || '嘗試次數過多,請稍後再試。'); return; }
       if (res.action === 'reload') { location.reload(); return; }
       slide = { sid: res.sid, target: res.target };
@@ -289,15 +304,46 @@
   knob.addEventListener('pointerup', end);
   knob.addEventListener('pointercancel', end);
 
+  // ── 等頁面真的顯示給使用者看再開始 ───────────────────────────
+  // Chrome 會在網址列打字時先在背景載入(prerender)去過的網址、或在背景分頁先把頁面載好。
+  // 這時頁面還沒畫出來,視窗外框寬高是 0:直接偵測會被當成 headless(zero_outer_window +40 → 滑塊),
+  // 3 秒保底也會在使用者還沒看到頁面時就把人標成假量。所以偵測和保底計時都從「真的顯示」開始算
+  const isShown = () => !document.prerendering && document.visibilityState === 'visible';
+  const whenShown = () => new Promise((resolve) => {
+    if (isShown()) { resolve(); return; }
+    const check = () => {
+      if (!isShown()) return;
+      document.removeEventListener('prerenderingchange', check);
+      document.removeEventListener('visibilitychange', check);
+      resolve();
+    };
+    document.addEventListener('prerenderingchange', check);
+    document.addEventListener('visibilitychange', check);
+  });
+  // 顯示後再等兩個畫面:剛切到前面的第一個畫面,視窗大小這類數值可能還沒更新
+  const nextFrames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
   // ── 主流程 ───────────────────────────────────────────────────
-  (async () => {
+  whenShown().then(nextFrames).then(async () => {
+    // 有假量 cookie:伺服器直接給滑塊,不跑偵測
+    if (data.sl) {
+      decided = true;
+      showSlider(data.sl);
+      return;
+    }
+
+    // 三秒保底:還沒判定完就直接轉到「首頁 + judge=f」(網址由伺服器先放在頁面裡,不用再問伺服器)
+    if (data.jf && data.fb > 0) {
+      setTimeout(() => { if (!decided) goJudged(data.jf); }, data.fb * 1000);
+    }
+
     const t0 = performance.now();
     try {
       const [nonce, sig] = await Promise.all([pow(data.id, data.d), collect()]);
       const wait = 900 - (performance.now() - t0);
       if (wait > 0) await sleep(wait);
       sig.ev = ev;
-      const res = await post('/bg/verify', { c: data.c, n: String(nonce), s: sig, r: data.r });
+      const res = await post('/bg/verify', { c: data.c, n: String(nonce), s: sig });
       decided = true;
       if (res.action === 'go') goHome(res.url || '/', res.delay || 1200);
       else if (res.action === 'slider') showSlider(res);
@@ -307,5 +353,5 @@
       decided = true;
       fail('連線發生問題,請重新整理頁面。');
     }
-  })();
+  });
 })();
