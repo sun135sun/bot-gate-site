@@ -36,6 +36,18 @@
 #   sudo sh deploy.sh GATE_DOMAIN=go1.example.com TARGET_URL=https://www.a.com/
 #   sudo sh deploy.sh GATE_DOMAIN=go2.example.com TARGET_URL=https://www.b.com/
 #   每個網域只多一個 /etc/nginx/conf.d/bot-gate-<網域>.conf,其他檔案共用。
+#
+# 萬用網域(某個網域底下所有子網域都是轉導頁):GATE_DOMAIN 寫成 *.example.com(指令裡要加單引號):
+#   sudo sh deploy.sh 'GATE_DOMAIN=*.example.com' TARGET_URL=https://www.example.com/
+#   - 設定檔是 /etc/nginx/conf.d/bot-gate-_.example.com.conf(* 換成 _)
+#   - a.example.com、a.b.example.com 都會進轉導頁;example.com 本身不會(要的話另外部署一次 GATE_DOMAIN=example.com)
+#   - 已經寫在 nginx 裡的完整網域優先:同一台已經有 www.example.com 的網站,或用 deploy.sh 另外部署了
+#     go.example.com(可以轉到不同首頁),這些網域照原本的設定,不會進萬用網域的轉導頁
+#   - DNS、CDN 也要設萬用紀錄(Cloudflare:新增名稱 * 的 A 紀錄、打開代理);CDN 的免費憑證通常只涵蓋
+#     一層子網域(a.example.com 可以,a.b.example.com 的 HTTPS 會失敗),發出去的連結用一層的就好
+#   - 首頁網域不能被萬用網域包進去(例如首頁 www.example.com 的 DNS 也指到這台),不然會一直轉回轉導頁
+#   - 移除:sudo sh un_deploy.sh 'GATE_DOMAIN=*.example.com'
+#
 #   注意:CDN_IP_HEADER、COUNTRY_HEADER、STRIP_VIA、SIDECAR_PORT 寫進的是共用檔案,所有轉導頁網域
 #   只能用同一組值(建議直接改在下面的設定區,指令只帶 GATE_DOMAIN、TARGET_URL)。
 #   這台已經有其他轉導頁網域、這次的值又跟上次不一樣時,腳本會列出差異並停止(不然先前的網域會被默默改掉);
@@ -43,7 +55,17 @@
 #   同一時間只能跑一個 deploy.sh(第二個會直接停止)。
 # 首頁網域的 nginx 設定不用改,這支腳本也不會動它。
 #
-# 換首頁網址 / 換 CDN:改設定後重跑一次。
+# 只讓某些路徑當轉導頁(例如只有 go.example.com/ccc):GATE_PATHS 填路徑,其他路徑一律回 403:
+#   sudo sh deploy.sh GATE_DOMAIN=go.example.com TARGET_URL=https://www.example.com/ GATE_PATHS=/ccc
+#   - 也可以直接寫在網域後面:'GATE_DOMAIN=*.example.com/ccc'(跟 GATE_PATHS=/ccc 一樣):
+#     go1.example.com/ccc、go2.example.com/ccc 都會轉頁,go1.example.com/ 和其他路徑回 403
+#   - 多個路徑用空白隔開(指令裡要加引號):'GATE_PATHS=/ccc /ddd',全部轉到同一個 TARGET_URL
+#   - /ccc 包含底下的路徑:/ccc、/ccc/、/ccc/abc 都是轉導頁;/cccd、/ 會回 403;路徑分大小寫
+#   - 判斷程式自己要用的 /bg/、/gate-assets/、/robots.txt、/favicon.ico 一定會開著,不能拿來當 GATE_PATHS
+#   - 空白(預設)= 跟以前一樣,整個網域每個路徑都是轉導頁
+#   - 每個轉導頁網域各自設定;萬用網域設了的話,底下每個子網域都只有這些路徑是轉導頁
+#
+# 換首頁網址 / 換 CDN / 改 GATE_PATHS:改設定後重跑一次。
 # 預覽卡片標題等選用設定:直接改 /etc/nginx/conf.d/bot-gate-<網域>.conf 裡的 $bg_preview_*,
 #   但重跑 deploy.sh 會覆寫這個檔案,改了的話之後重跑前要先抄下來。
 #
@@ -55,9 +77,11 @@
 # =============================================================================
 
 # ---------------------------- 要改的設定 ----------------------------
-GATE_DOMAIN="go.aiaaaiii.xyz"          # 轉導頁網域(發出去的連結用這個),DNS 要指到這台
-TARGET_URL="https://www.google.com" # 判斷完要轉去的首頁:http(s):// 開頭,可以有路徑,不能有 ? 或 #
+GATE_DOMAIN="go.aiaaaiii.xyz"          # 轉導頁網域(發出去的連結用這個),DNS 要指到這台;可以寫 *.example.com(見上面「萬用網域」)
+TARGET_URL="https://github.com/" # 判斷完要轉去的首頁:http(s):// 開頭,可以有路徑,不能有 ? 或 #
 HTTP_PORT=80                          # nginx 對外的 HTTP port(CDN 回源連這個 port)
+# 只讓這些路徑當轉導頁,其他路徑回 403(空白分隔,例:"/ccc" 或 "/ccc /ddd");空白 = 整個網域都是轉導頁
+GATE_PATHS="/ccc"                         # 也可以寫在網域後面:GATE_DOMAIN="*.example.com/ccc"
 
 # 轉導頁前面有 CDN 時填訪客 IP 的標頭,沒有 CDN 留空白(沒有 CDN 時千萬不要亂填,不然訪客可以自己帶標頭假造 IP):
 #   Cloudflare: CF-Connecting-IP   Akamai: True-Client-IP   CloudFront、Fastly、其他: X-Forwarded-For
@@ -85,7 +109,7 @@ ROTATE_SECRET=0
 FORCE=0
 for arg in "$@"; do
     case "$arg" in
-        GATE_DOMAIN=*|TARGET_URL=*|HTTP_PORT=*|CDN_IP_HEADER=*|COUNTRY_HEADER=*|STRIP_VIA=*|SIDECAR_PORT=*|ROTATE_SECRET=*|FORCE=*)
+        GATE_DOMAIN=*|TARGET_URL=*|HTTP_PORT=*|GATE_PATHS=*|CDN_IP_HEADER=*|COUNTRY_HEADER=*|STRIP_VIA=*|SIDECAR_PORT=*|ROTATE_SECRET=*|FORCE=*)
             printf -v "${arg%%=*}" '%s' "${arg#*=}" ;;
         -h|--help) sed -n '2,/^# -* 要改的設定 -*$/p' "$0" | sed '$d'; exit 0 ;;
         *) die "看不懂的參數:$arg(格式是 名稱=值,可用的名稱見檔案開頭的設定)" ;;
@@ -101,10 +125,19 @@ exec 9>/run/lock/bot-gate-deploy.lock
 flock -n 9 || die "另一個 deploy.sh 正在執行,等它跑完再試"
 
 # 網域不分大小寫(nginx 也不分):統一用小寫,不然 GO.example.com 和 go.example.com 會變成兩個設定檔搶同一個網域
-GATE_DOMAIN=${GATE_DOMAIN,,}
+# 網域後面直接接路徑(*.example.com/ccc)= GATE_DOMAIN=*.example.com 加 GATE_PATHS=/ccc
+if [[ "$GATE_DOMAIN" == */* ]]; then
+    GATE_PATHS="/${GATE_DOMAIN#*/} $GATE_PATHS"
+    GATE_DOMAIN=${GATE_DOMAIN%%/*}
+fi
+GATE_DOMAIN=${GATE_DOMAIN,,}                       # 路徑分大小寫,所以拆開後才把網域轉小寫
 SRC="$(cd "$(dirname "$0")" && pwd)"
 APP=/opt/bot-gate
+# 檔名只留英數字 . -,其他換成 _:萬用網域 *.example.com → _.example.com(正常網域不會有 _,不會撞名)
 SAFE_DOMAIN="${GATE_DOMAIN//[^A-Za-z0-9.-]/_}"
+WILDCARD=0; [[ "$GATE_DOMAIN" == '*.'* ]] && WILDCARD=1
+# 部署完檢查用的網域:萬用網域沒辦法直接連,挑一個子網域代表(不能是 nginx 裡已經有完整設定的名稱)
+CHECK_HOST=$GATE_DOMAIN; [ $WILDCARD = 0 ] || CHECK_HOST="bg-deploy-check${GATE_DOMAIN#\*}"
 SITE_CONF="/etc/nginx/conf.d/bot-gate-${SAFE_DOMAIN}.conf"
 BACKUP_DIR="/var/backups/bot-gate/$(date +%Y%m%d-%H%M%S)-$$"   # 加 PID:同一秒跑兩次也不會共用同一個備份資料夾
 STATE_FILE=/etc/bot-gate/deploy.env     # 上次成功部署用的共用設定,給下一次比對
@@ -124,12 +157,43 @@ if [ -r /etc/os-release ]; then
 fi
 
 [ "$GATE_DOMAIN" != "go.example.com" ] || die "請先把 GATE_DOMAIN 改成你們的轉導頁網域"
-[[ "$GATE_DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "GATE_DOMAIN 格式不對:$GATE_DOMAIN"
+# 一般網域,或萬用網域 *.<至少兩層的網域>(*.com 這種會包到別人的網域,不接受)
+[[ "$GATE_DOMAIN" =~ ^(\*\.[a-z0-9][a-z0-9-]*\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] \
+    || die "GATE_DOMAIN 格式不對:$GATE_DOMAIN(萬用網域只能寫成 *.example.com,* 只能在最前面)"
 [ "$TARGET_URL" != "https://www.example.com/" ] || die "請先把 TARGET_URL 改成你們的首頁網址"
 # 首頁網址會寫進 nginx 設定的 set 指令和保底頁的 JS 字串,所以擋掉空白、引號、錢字號、反斜線、分號
 url_re='^https?://[^]?#[:space:]"'"'"'$\;{}[]+$'
 [[ "$TARGET_URL" =~ $url_re ]] \
     || die "TARGET_URL 格式不對:要 http:// 或 https:// 開頭,不能有 ? # 空白 引號 \$ \\ ; { }"
+# 首頁在轉導頁網域上:轉導頁網域的每個路徑都是轉導頁,判斷完又會轉回轉導頁,一直繞圈
+target_host=${TARGET_URL#*://}; target_host=${target_host%%/*}; target_host=${target_host%:*}; target_host=${target_host,,}
+if [ "$target_host" = "$GATE_DOMAIN" ]; then
+    die "首頁 $TARGET_URL 跟轉導頁是同一個網域,會一直轉回轉導頁。首頁要用別的網域"
+elif [ $WILDCARD = 1 ] && [[ "$target_host" == *"${GATE_DOMAIN#\*}" ]]; then
+    # 首頁是萬用網域底下的子網域:要看 DNS / nginx 有沒有另外指定,這裡判斷不了,只提醒
+    warn "首頁 $target_host 在萬用網域 $GATE_DOMAIN 底下:首頁網域的 DNS 要另外設(不能走萬用紀錄指到這台),
+         或這台 nginx 裡已經有 $target_host 的網站,不然會一直轉回轉導頁"
+fi
+# GATE_PATHS:每個路徑 / 開頭、只能有英數字和 . _ ~ - /,結尾不加 /。
+# 會組成 nginx 的正規表示式,所以字元要限制得嚴;判斷程式自己的路徑不能拿來用(那些一定要開著)
+GATE_PATHS_RE=""
+CHECK_PATH=/                                       # 部署後檢查用的路徑
+read -ra gate_paths <<<"$GATE_PATHS"               # 用 read 拆:不用 for … in $GATE_PATHS,免得 * 之類被展開成檔名
+if [ ${#gate_paths[@]} -gt 0 ]; then
+    alts=()
+    for gp in "${gate_paths[@]}"; do
+        [[ "$gp" =~ ^(/[A-Za-z0-9._~-]+)+$ ]] \
+            || die "GATE_PATHS 的「$gp」格式不對:要 / 開頭、結尾不加 /,只能有英數字和 . _ ~ - /(例:/ccc、/ccc/abc)"
+        case "$gp" in
+            /bg|/bg/*|/gate-assets|/gate-assets/*|/robots.txt|/favicon.ico)
+                die "GATE_PATHS 不能用「$gp」:判斷程式自己要用這個路徑" ;;
+        esac
+        alts+=("${gp//./\\.}")                     # . 在正規表示式要跳脫
+    done
+    GATE_PATHS_RE=$(IFS='|'; echo "${alts[*]}")
+    GATE_PATHS="${gate_paths[*]}"                  # 多餘的空白拿掉,顯示用
+    CHECK_PATH=${gate_paths[0]}
+fi
 for p in HTTP_PORT SIDECAR_PORT; do
     [[ "${!p}" =~ ^[0-9]+$ ]] && [ "${!p}" -ge 1 ] && [ "${!p}" -le 65535 ] || die "$p 不是正確的 port:${!p}"
 done
@@ -161,18 +225,29 @@ fi
 
 # 同一個網域已經在別的 nginx 設定檔裡,兩個 server 會搶同一個網域(nginx 只會用其中一個)
 if [ -d /etc/nginx ]; then
+    # 網域放進正規表示式:. 和 * 都要跳脫
+    dom_re=${GATE_DOMAIN//./\\.}; dom_re=${dom_re//\*/\\*}
     # server_name 可能跟 server { 寫在同一行,所以不限定在行首;網域不分大小寫
-    dup=$(grep -RliE "(^|[[:space:];{])server_name[^;]*[[:space:]]${GATE_DOMAIN//./\\.}([[:space:]]|;)" \
+    dup=$(grep -RliE "(^|[[:space:];{])server_name[^;]*[[:space:]]${dom_re}([[:space:]]|;)" \
             /etc/nginx/conf.d /etc/nginx/sites-enabled 2>/dev/null | grep -vxF "$SITE_CONF" || true)
     [ -z "$dup" ] || die "網域 $GATE_DOMAIN 已經寫在其他 nginx 設定裡:$dup
     轉導頁網域只能給轉導頁用。確定要換掉的話,先把那個設定移走再跑一次"
+    if [ $WILDCARD = 1 ]; then
+        # 萬用網域底下已經有完整網域的設定:nginx 完整網域優先,那些網域不會進轉導頁。
+        # 可能是故意的(首頁、另外部署的轉導頁),所以只列出來,不停止
+        suffix_re=${dom_re#'\*'}                     # \*\.example\.com → \.example\.com
+        sub=$(grep -RliE "(^|[[:space:];{])server_name[^;]*[[:space:]][a-z0-9-]+(\.[a-z0-9-]+)*${suffix_re}([[:space:]]|;)" \
+                /etc/nginx/conf.d /etc/nginx/sites-enabled 2>/dev/null | grep -vxF "$SITE_CONF" || true)
+        [ -z "$sub" ] || warn "這些設定檔裡有 $GATE_DOMAIN 底下的網域,那些網域照原本的設定、不會進這個轉導頁:
+$(sed 's/^/           /' <<<"$sub")"
+    fi
 fi
 
 # 判斷程式的 port 被別的程式占用(自己的 bot-gate 占用沒關係)
 if ss -Hltn "sport = :$SIDECAR_PORT" 2>/dev/null | grep -q . && ! systemctl is-active -q bot-gate 2>/dev/null; then
     die "127.0.0.1:$SIDECAR_PORT 已經被其他程式使用,換一個 SIDECAR_PORT"
 fi
-ok "轉導頁 $GATE_DOMAIN → 首頁 $TARGET_URL(HTTP port $HTTP_PORT,CDN 標頭=${CDN_IP_HEADER:-沒有 CDN})"
+ok "轉導頁 $GATE_DOMAIN${GATE_PATHS:+(只有 $GATE_PATHS,其他路徑 403)} → 首頁 $TARGET_URL(HTTP port $HTTP_PORT,CDN 標頭=${CDN_IP_HEADER:-沒有 CDN})"
 
 # =============================================================================
 say "1. 安裝 nginx、OpenResty"
@@ -357,6 +432,17 @@ site_conf() {
     echo "    listen $HTTP_PORT;"
     [ $has_v6 = 0 ] || echo "    listen [::]:$HTTP_PORT;"
     echo "    server_name $GATE_DOMAIN;"
+    if [ -n "$GATE_PATHS_RE" ]; then
+        # 寫在 server 層的 if 只有 return,在選 location 之前就擋掉,不會碰到 nginx「if 寫在 location 裡」的問題。
+        # 用 $uri(已解碼、/./ 和 // 都整理過),/ccc/../x 這種繞不過去
+        cat <<EOF
+    # 只有 GATE_PATHS($GATE_PATHS)和底下的路徑是轉導頁,其他回 403。
+    # /bg/、/gate-assets/、/robots.txt、/favicon.ico 是判斷程式自己要用的,一定要開著
+    if (\$uri !~ "^(($GATE_PATHS_RE)(/.*)?|/bg/.*|/gate-assets/.*|/robots\.txt|/favicon\.ico)\$") {
+        return 403;
+    }
+EOF
+    fi
     gate_body
     echo "}"
 }
@@ -399,15 +485,17 @@ ok "/etc/logrotate.d/bot-gate"
 say "5. 檢查"
 # =============================================================================
 # 直接連本機(--resolve),不經過 DNS / CDN,只看轉導頁本身
-base="http://$GATE_DOMAIN"; [ "$HTTP_PORT" = 80 ] || base="$base:$HTTP_PORT"
-probe() { curl -s --max-time 10 --resolve "$GATE_DOMAIN:$HTTP_PORT:127.0.0.1" "$@"; }
+base="http://$CHECK_HOST"; [ "$HTTP_PORT" = 80 ] || base="$base:$HTTP_PORT"
+probe() { curl -s --max-time 10 --resolve "$CHECK_HOST:$HTTP_PORT:127.0.0.1" "$@"; }
 UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 fails=0
-target_json=${TARGET_URL//\//\\/}       # 頁面裡的 JSON 會把 / 寫成 \/
+# 判斷程式會在只有網域的首頁網址後面補 /(https://www.a.com → https://www.a.com/),比對前照樣補
+target_norm=$TARGET_URL; [[ "$TARGET_URL" =~ ^https?://[^/]+/ ]] || target_norm="$TARGET_URL/"
+target_json=${target_norm//\//\\/}      # 頁面裡的 JSON 會把 / 寫成 \/
 # systemctl reload nginx 回來時新設定不一定已經生效(新的 worker 還在起來),最多等 10 秒。
 # 要等到頁面裡出現首頁網址才算生效:只看 200 不準,舊設定或判斷程式連不上時的保底頁也是 200
 for _ in $(seq 1 20); do
-    resp=$(probe -w '\n%{http_code}' -A "$UA" -H 'Accept-Language: zh-TW' -H 'Accept: text/html' "$base/?from=deploy-check" || true)
+    resp=$(probe -w '\n%{http_code}' -A "$UA" -H 'Accept-Language: zh-TW' -H 'Accept: text/html' "$base$CHECK_PATH?from=deploy-check" || true)
     code=${resp##*$'\n'}; body=${resp%$'\n'*}
     case "$body" in *"\"jf\":\"$target_json?"*) break ;; esac
     sleep 0.5
@@ -417,8 +505,12 @@ case "$body" in
     *"\"jf\":\"$target_json?"*) ok "判斷完會轉到 $TARGET_URL" ;;
     *) warn "頁面裡找不到首頁網址 $TARGET_URL(nginx 是不是有別的設定也用了這個網域?)"; fails=1 ;;
 esac
-code=$(probe -o /dev/null -w '%{http_code}' -A "GPTBot/1.2" "$base/?from=deploy-check" || true)
+code=$(probe -o /dev/null -w '%{http_code}' -A "GPTBot/1.2" "$base$CHECK_PATH?from=deploy-check" || true)
 [ "$code" = 403 ] && ok "AI 爬蟲會被擋(403)" || { warn "AI 爬蟲回 $code(預期 403)"; fails=1; }
+if [ -n "$GATE_PATHS_RE" ]; then
+    code=$(probe -o /dev/null -w '%{http_code}' -A "$UA" "$base/?from=deploy-check" || true)
+    [ "$code" = 403 ] && ok "沒設定的路徑回 403(只有 $GATE_PATHS 是轉導頁)" || { warn "沒設定的路徑 / 回 $code(預期 403)"; fails=1; }
+fi
 
 echo
 if [ $fails = 0 ]; then
@@ -429,7 +521,7 @@ fi
 if [ -n "$CDN_IP_HEADER" ]; then
     cat <<EOF
 
-  轉導頁:  https://$GATE_DOMAIN/?from=test(經過 CDN)  → 首頁 $TARGET_URL
+  轉導頁:  https://$CHECK_HOST$CHECK_PATH?from=test(經過 CDN)  → 首頁 $TARGET_URL
   判斷紀錄:sudo tail -f $APP/logs/error.log | grep bot_guard
   CDN 後台:HTTPS 在 CDN 做、回源用 HTTP 連這台的 $HTTP_PORT port(Cloudflare SSL 選「彈性 Flexible」)、
            一律使用 HTTPS、轉導頁不快取、允許 POST(其他項目見 deploy.md 步驟 3.5 第 4 點)
@@ -440,10 +532,13 @@ EOF
 else
     cat <<EOF
 
-  轉導頁:  $base/?from=test   → 首頁 $TARGET_URL(只有 HTTP,沒有 CDN)
+  轉導頁:  $base$CHECK_PATH?from=test   → 首頁 $TARGET_URL(只有 HTTP,沒有 CDN)
   判斷紀錄:sudo tail -f $APP/logs/error.log | grep bot_guard
   接下來:  用手機(行動網路)和電腦的無痕視窗各開一次轉導頁,確認約 1 秒後到首頁。
 EOF
+fi
+if [ $WILDCARD = 1 ]; then
+    echo "  萬用網域:$GATE_DOMAIN 底下任一子網域都是轉導頁(上面的 $CHECK_HOST 只是例子);DNS、CDN 要設萬用紀錄"
 fi
 if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
     echo "  防火牆: ufw 有開,確認 $HTTP_PORT port 有允許(sudo ufw status)"

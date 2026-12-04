@@ -8,12 +8,16 @@
 #   設定區跟 deploy.sh 一模一樣,可以直接貼 deploy.sh 的設定,或在指令後面帶跟 deploy.sh 一樣的「名稱=值」:
 #     sudo sh un_deploy.sh                                   # 用下面設定區的 GATE_DOMAIN
 #     sudo sh un_deploy.sh GATE_DOMAIN=go.example.com        # 移除這個轉導頁網域
+#     sudo sh un_deploy.sh 'GATE_DOMAIN=*.example.com'       # 移除萬用網域(要加單引號)
 #     sudo sh un_deploy.sh ALL=1                             # 移除這台所有轉導頁網域和判斷程式
-#   移除只看 GATE_DOMAIN,其他設定(TARGET_URL、CDN_IP_HEADER…)照樣接受,但不會用到。
+#   移除只看 GATE_DOMAIN,其他設定(TARGET_URL、GATE_PATHS、CDN_IP_HEADER…)照樣接受,但不會用到
+#   (GATE_PATHS 寫在網域的設定檔裡,移除網域就一起移除;只想拿掉路徑限制,改 GATE_PATHS 後重跑 deploy.sh)。
 #   執行前會列出要移除的東西並要你輸入 yes;不想被問(例如寫在自動化流程裡)加 YES=1。
 #
 # 會移除的東西:
 #   - 這個轉導頁網域的 nginx 設定 /etc/nginx/conf.d/bot-gate-<網域>.conf,然後 nginx -t、reload
+#     (萬用網域 *.example.com 的檔名是 bot-gate-_.example.com.conf;只移除萬用網域那一個,
+#      另外部署的子網域(例如 go.example.com)不會一起移除)
 #   - 如果這是這台最後一個轉導頁網域(或 ALL=1),再移除 deploy.sh 建的其他東西:
 #       nginx 共用設定  /etc/nginx/conf.d/bot-gate-upstream.conf、/etc/nginx/snippets/bot-gate.conf、
 #                       /etc/nginx/snippets/cdn-realip.conf
@@ -32,9 +36,11 @@
 # =============================================================================
 
 # ---------------------------- 要改的設定 ----------------------------
-GATE_DOMAIN="go.aiaaaiii.xyz"          # 轉導頁網域(發出去的連結用這個),DNS 要指到這台
-TARGET_URL="https://www.google.com" # 判斷完要轉去的首頁:http(s):// 開頭,可以有路徑,不能有 ? 或 #
+GATE_DOMAIN="go.aiaaaiii.xyz"          # 轉導頁網域(發出去的連結用這個),DNS 要指到這台;可以寫 *.example.com
+TARGET_URL="https://github.com/" # 判斷完要轉去的首頁:http(s):// 開頭,可以有路徑,不能有 ? 或 #
 HTTP_PORT=80                          # nginx 對外的 HTTP port(CDN 回源連這個 port)
+# 只讓這些路徑當轉導頁,其他路徑回 403(空白分隔,例:"/ccc" 或 "/ccc /ddd");空白 = 整個網域都是轉導頁
+GATE_PATHS="/ccc"
 
 # 轉導頁前面有 CDN 時填訪客 IP 的標頭,沒有 CDN 留空白(沒有 CDN 時千萬不要亂填,不然訪客可以自己帶標頭假造 IP):
 #   Cloudflare: CF-Connecting-IP   Akamai: True-Client-IP   CloudFront、Fastly、其他: X-Forwarded-For
@@ -62,7 +68,7 @@ ALL=0
 YES=0
 for arg in "$@"; do
     case "$arg" in
-        GATE_DOMAIN=*|TARGET_URL=*|HTTP_PORT=*|CDN_IP_HEADER=*|COUNTRY_HEADER=*|STRIP_VIA=*|SIDECAR_PORT=*|\
+        GATE_DOMAIN=*|TARGET_URL=*|HTTP_PORT=*|GATE_PATHS=*|CDN_IP_HEADER=*|COUNTRY_HEADER=*|STRIP_VIA=*|SIDECAR_PORT=*|\
         ROTATE_SECRET=*|FORCE=*|ALL=*|YES=*)
             printf -v "${arg%%=*}" '%s' "${arg#*=}" ;;
         -h|--help) sed -n '2,/^# -* 要改的設定 -*$/p' "$0" | sed '$d'; exit 0 ;;
@@ -84,6 +90,7 @@ STATE_DIR=/etc/bot-gate
 BACKUP_DIR="/var/backups/bot-gate/uninstall-$(date +%Y%m%d-%H%M%S)-$$"   # 加 PID:同一秒跑兩次也不會共用
 UPSTREAM_CONF=/etc/nginx/conf.d/bot-gate-upstream.conf
 SHARED_NGINX=("$UPSTREAM_CONF" /etc/nginx/snippets/bot-gate.conf /etc/nginx/snippets/cdn-realip.conf)
+GATE_DOMAIN=${GATE_DOMAIN%%/*}                       # 跟 deploy.sh 一樣接受 *.example.com/ccc,移除只看網域
 GATE_DOMAIN=${GATE_DOMAIN,,}                         # deploy.sh 也是用小寫存檔名
 site_conf_of() { echo "/etc/nginx/conf.d/bot-gate-${1//[^A-Za-z0-9.-]/_}.conf"; }
 # 這台所有 deploy.sh 建的轉導頁網域設定檔
@@ -96,7 +103,9 @@ if [ "$ALL" = 1 ]; then
     mapfile -t remove_sites < <(all_sites)
 else
     [ "$GATE_DOMAIN" != "go.example.com" ] || die "請指定要移除的轉導頁網域:GATE_DOMAIN=…(或 ALL=1 全部移除)"
-    [[ "$GATE_DOMAIN" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "GATE_DOMAIN 格式不對:$GATE_DOMAIN"
+    # 跟 deploy.sh 一樣:一般網域,或萬用網域 *.example.com
+    [[ "$GATE_DOMAIN" =~ ^(\*\.[a-z0-9][a-z0-9-]*\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] \
+        || die "GATE_DOMAIN 格式不對:$GATE_DOMAIN(萬用網域寫成 *.example.com)"
     site=$(site_conf_of "$GATE_DOMAIN")
     remove_sites=()
     if [ -f "$site" ]; then
