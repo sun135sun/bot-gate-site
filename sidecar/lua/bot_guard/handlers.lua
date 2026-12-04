@@ -223,8 +223,10 @@ local function preview_page(bot)
     end
     m[#m + 1] = '</head><body></body></html>'
 
-    -- 預覽平台本來就會快取卡片;給 10 分鐘,改了標題圖片後不用等太久
-    ngx.header["Cache-Control"] = "public, max-age=600"
+    -- 預覽平台本來就會快取卡片;給 10 分鐘,改了標題圖片後不用等太久。
+    -- 用 private 不用 public:同一個網址真人拿的是轉頁頁面,CDN 若照 public 快取這頁(快取不分 User-Agent),
+    -- 之後的真人會拿到這個不會轉頁的小頁面
+    ngx.header["Cache-Control"] = "private, max-age=600"
     ngx.header.content_type = "text/html; charset=utf-8"
     ngx.print(table.concat(m))
 end

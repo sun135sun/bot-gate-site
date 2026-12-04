@@ -19,6 +19,7 @@ services:
     volumes:
       - ./nginx/bot-gate-upstream.conf:/etc/nginx/conf.d/bot-gate-upstream.conf:ro
       - ./nginx/bot-gate.conf:/etc/nginx/snippets/bot-gate.conf:ro
+      - ./nginx/cdn-realip.conf:/etc/nginx/snippets/cdn-realip.conf:ro
       - ./demo/nginx-site.conf:/etc/nginx/conf.d/default.conf:ro
       - ./demo/site:/usr/share/nginx/html:ro
     healthcheck:
@@ -51,4 +52,4 @@ services:
     command: >
       sh -c "pip install -q --root-user-action=ignore playwright==1.49.1 &&
              echo '== Playwright' && xvfb-run -a python test_playwright.py http://web:8080/ &&
-             echo '== HTTP' && SECOND_GATE='http://web:8082 http://localhost:8091/' MISSING_GATE='http://web:8083' python test_smoke.py http://web:8080"
+             echo '== HTTP' && SECOND_GATE='http://web:8082 http://localhost:8091/' MISSING_GATE='http://web:8083' CDN_GATE='http://web:8084 http://web:8085' python test_smoke.py http://web:8080"

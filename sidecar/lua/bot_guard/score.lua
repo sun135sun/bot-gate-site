@@ -89,7 +89,8 @@ function _M.server_score()
         if chp ~= "" and up and chp ~= up then add(40, "platform_hint_mismatch") end
     end
 
-    -- 經過代理的痕跡(若你自己的架構前面有 CDN,用 realip 後這些標頭仍可能存在,自行斟酌)
+    -- 經過代理的痕跡。CloudFront 等 CDN 會替每個請求加 Via,這時要在既有 nginx 拿掉(deploy.md 步驟 3.5 第 4 點 c),
+    -- 不然每個訪客都中這項
     if hv(h, "via") or hv(h, "x-proxy-id") or hv(h, "proxy-connection") then
         add(15, "proxy_headers")
     end

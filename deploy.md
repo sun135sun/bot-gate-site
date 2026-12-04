@@ -70,7 +70,7 @@
 /etc/systemd/system/bot-gate.service      ← 開機自動啟動判斷程式
 /etc/nginx/conf.d/bot-gate-upstream.conf  ← 專案的 nginx/bot-gate-upstream.conf
 /etc/nginx/snippets/bot-gate.conf         ← 專案的 nginx/bot-gate.conf
-/etc/nginx/conf.d/cloudflare-realip.conf  ← 專案的 nginx/cloudflare-realip.conf(還原真實 IP)
+/etc/nginx/snippets/cdn-realip.conf      ← 專案的 nginx/cdn-realip.conf(前面有 CDN 時才放:從 CDN 標頭取訪客 IP,步驟 3.5 第 4 點)
 /etc/nginx/conf.d/go.example.com.conf     ← 新增:轉導頁網域的 server(步驟 3.5)
 /etc/logrotate.d/bot-gate                 ← log 輪替設定(第 6 節)
 ```
@@ -85,7 +85,7 @@
 - [ ] **HTTPS 憑證**:轉導頁網域的憑證,或準備用 certbot 自動申請(步驟 3.5)。
 - [ ] **首頁網址**:每個轉導頁網域要轉去的首頁,例如 `https://www.example.com/`。可以有路徑,不能有 `?` 或 `#`。不同轉導頁可以轉不同首頁。
 - [ ] **首頁不會用到 `link`、`judge` 這兩個參數名稱**(轉導頁會加上去,見 README「轉到首頁的網址長什麼樣子」)。
-- [ ] **Cloudflare**:轉導頁網域要放在 Cloudflare 後面(DNS 開啟代理,橘色雲朵),國家碼和真實 IP 都靠它;Cloudflare 的設定見步驟 3.5 第 4 點。
+- [ ] **CDN**:轉導頁網域前面有沒有 CDN、用哪一家(不一定是 Cloudflare,也可以沒有)。有 CDN 時真實 IP 和國家碼都要從 CDN 拿,只要指定標頭名稱,**不用準備 CDN 的 IP 網段資料**;設定見步驟 3.5 第 4 點(各家 CDN、沒有 CDN 都在那裡)。
 - [ ] **本機先測過一次**:`docker compose --profile test up --build --force-recreate --abort-on-container-exit --exit-code-from test` 全部通過(見 README「測試說明」)。
 
 ---
@@ -225,6 +225,7 @@ HTTPS 照你們原本的方式設定就好(certbot、買的憑證、CDN 都可�
        # set $bg_preview_title "活動名稱";
        # set $bg_preview_desc  "活動說明";
        # set $bg_preview_image https://www.example.com/og.jpg;
+       include /etc/nginx/snippets/cdn-realip.conf;    # 前面有 CDN 才加這行(第 4 點);沒有 CDN 就刪掉
        include /etc/nginx/snippets/bot-gate.conf;
    }
    ```
@@ -233,24 +234,81 @@ HTTPS 照你們原本的方式設定就好(certbot、買的憑證、CDN 都可�
 
 3. 首頁網域的 server 不用動。
 
-4. Cloudflare 的設定(轉導頁網域在 Cloudflare 後面):
+4. CDN 的設定(轉導頁網域前面有 CDN 時;預設以 Cloudflare 為例,換成其他 CDN 見 c):
 
-   **a. 還原訪客的真實 IP(一定要做)**:經過 Cloudflare 之後,nginx 看到的來源都是 Cloudflare 的機器。不還原的話,判斷程式會把所有訪客當成少數幾個 IP,很快就全部被當成太頻繁,每個人一打開都是滑塊。專案裡已經整理好 Cloudflare 的網段:
+   不管用哪一家 CDN,轉導頁網域都要做到下面這幾件事:
+
+   | 要做到 | 沒做到會怎樣 |
+   |---|---|
+   | **還原訪客的真實 IP**:nginx 從 CDN 帶的標頭取訪客 IP(一定要做;只要指定標頭名稱,不用 CDN 的 IP 網段,見 a) | nginx 看到的都是 CDN 機器的 IP,判斷程式把所有訪客當成少數幾個 IP,很快全部被當成太頻繁,每個人一打開都是滑塊 |
+   | **CDN 到主機這段也走 HTTPS** | `link` 變成 `http://` 開頭,只在 HTTPS 才做的檢查(`Sec-Fetch-*`、Client Hints)失效 |
+   | **轉導頁不快取**:`/gate-assets/` 以外的路徑都不快取(判斷程式回的 `Cache-Control: no-store` 要照做) | 訪客拿到別人的轉頁頁面,裡面的驗證碼只能用一次,大家都走 3 秒保底被標 `judge=f` |
+   | **原樣轉給主機**:Host(訪客打的網域)、網址參數、Cookie、所有請求標頭(User-Agent、Accept-Language、Sec-Fetch-*、Sec-CH-UA 等) | Host 被換掉:瀏覽器回報的同源檢查失敗,大家都被標 `judge=f`;參數沒帶:`from=` 不見;標頭被拿掉:真人被加分、容易出滑塊;Cookie 沒帶:滑塊通過、假量紀錄都失效 |
+   | **允許 POST**(`/bg/verify`、`/bg/slider`) | 瀏覽器回報送不到,大家都走保底被標 `judge=f` |
+   | **不改寫頁面的 HTML / JavaScript**(JS 最佳化、延遲載入之類的功能關掉) | 轉頁頁面的偵測可能失效 |
+   | (選用)**帶國家碼標頭** | 沒有的話「IP 國家 vs 瀏覽器時區」這項自動跳過,少一項檢查,其他照常 |
+
+   **a. 還原真實 IP:不用配置 CDN 的 IP 資料(網段)**
+
+   CDN 本來就會把訪客的 IP 放在標頭裡轉過來,nginx 只要知道「從哪個標頭拿」就好,**不用向 CDN 要 IP 網段、也不用定期更新網段清單**,CDN 後台也不用為這件事加任何設定。專案裡的 `nginx/cdn-realip.conf` 已經寫好,預設是 Cloudflare 的標頭:
 
    ```bash
-   sudo cp nginx/cloudflare-realip.conf /etc/nginx/conf.d/
+   sudo cp nginx/cdn-realip.conf /etc/nginx/snippets/
    ```
 
-   這份網段來自 https://www.cloudflare.com/ips-v4 和 https://www.cloudflare.com/ips-v6 ,Cloudflare 很少改,建議每半年對一次(第 6 節)。只信任這些網段:別人直接連主機、自己帶 `CF-Connecting-IP` 標頭是沒用的。
+   然後在轉導頁網域的 `server { }` 裡、`include .../bot-gate.conf;` 的**上一行**加:
 
-   **b. Cloudflare 後台**(轉導頁網域的設定):
+   ```nginx
+   include /etc/nginx/snippets/cdn-realip.conf;
+   ```
+
+   - **只能放在轉導頁的 server 裡,不要放到 `conf.d/`**:這個檔案相信任何來源帶的 IP 標頭,放在 `conf.d/` 會作用在這台 nginx 的所有網站,其他網站用 IP 做的限制(`allow` / `deny` 等)就能被假造繞過。
+   - **沒有 CDN 就不要 include**:沒有 CDN 時 nginx 看到的就是訪客 IP;多 include 這行反而讓訪客可以自己帶標頭假造 IP。
+   - **已知代價**(使用者決定接受,見 README「其他說明」):因為不檢查是不是真的從 CDN 來,有人繞過 CDN 直接連主機、自己帶這個標頭,就能假造 IP,「同一段 IP 太頻繁 → 滑塊」和「滑塊失敗上限」對它無效。瀏覽器偵測、計算挑戰、滑塊本身照常有效,一般訪客不受影響。
+   - 換 CDN 時只要改檔案裡 `real_ip_header` 那一行(標頭名稱見 c 的表)。
+
+   **b. Cloudflare**:
+
+   - 還原真實 IP:照 a 放 `cdn-realip.conf`,預設就是 Cloudflare 的標頭 `CF-Connecting-IP`,不用改。
+   - Cloudflare 後台(轉導頁網域的設定):
 
    | 位置 | 設定 | 為什麼 |
    |---|---|---|
    | DNS | 轉導頁網域的紀錄開啟代理(橘色雲朵) | 沒開代理就沒經過 Cloudflare,國家碼和真實 IP 都沒有 |
-   | SSL/TLS → 概觀 | 加密模式選 **Full (strict)** | 選 Flexible 的話 Cloudflare 到主機這段是 HTTP,`link` 會變成 `http://` 開頭,幾項只在 HTTPS 才做的檢查也會失效。Full (strict) 需要主機上有有效憑證(certbot 申請的就可以) |
-   | 網路 → IP 地理位置 | 開啟(預設就是開的) | 判斷程式靠它給的國家碼 `CF-IPCountry` 比對「IP 國家 vs 瀏覽器時區」 |
+   | SSL/TLS → 概觀 | 加密模式選 **Full (strict)** | 選 Flexible 的話 Cloudflare 到主機這段是 HTTP。Full (strict) 需要主機上有有效憑證(certbot 申請的就可以) |
+   | 網路 → IP 地理位置 | 開啟(預設就是開的) | 判斷程式靠它給的國家碼 `CF-IPCountry` 比對「IP 國家 vs 瀏覽器時區」(`config.lua` 的 `country_var` 預設就是這個) |
    | 速度 → 最佳化 → Rocket Loader | 關閉 | 它會改寫頁面的 JavaScript,可能干擾轉頁頁面的偵測 |
+   | 快取規則 | 不要對轉導頁網域設「全部快取(Cache Everything)」 | Cloudflare 預設不快取 HTML,維持預設即可 |
+
+   其他項目(Host、標頭、Cookie 原樣轉、允許 POST)Cloudflare 預設就符合。
+
+   **c. 換成其他 CDN**(或沒有 CDN)時,改這三個地方:
+
+   1. **真實 IP**:`/etc/nginx/snippets/cdn-realip.conf` 的 `real_ip_header` 改成那家的標頭(下表)。沒有 CDN 就不要 include 這個檔案。
+   2. **國家碼**:改專案裡 `config.lua` 的 `country_var`,寫法是 `http_` + 標頭名稱(小寫、`-` 換成 `_`),例如標頭 `CloudFront-Viewer-Country` 寫成 `http_cloudfront_viewer_country`;改完照步驟 3.3 複製上去、`sudo systemctl reload bot-gate`。CDN 沒有國家碼就不用改(沒有這個標頭時自動跳過)。
+   3. **`Via` 標頭**:有些 CDN(例如 CloudFront)會在每個請求加 `Via`,判斷程式會把它當成「經過代理」,每個訪客都 +15 分,容易出滑塊。d 的檢查看到 `proxy_headers` 時,在 `/etc/nginx/snippets/bot-gate.conf` 的 `location / { }` 裡加一行 `proxy_set_header Via "";`(代價:訪客自己經過代理的這個痕跡也看不到了)。**注意**:之後更新這個檔案時要記得再加回去。
+   4. CDN 後台照上面「要做到」的表逐項設定。
+
+   | CDN | 訪客 IP 標頭(`real_ip_header`) | 國家碼(`country_var`) | 後台要特別注意 |
+   |---|---|---|---|
+   | Cloudflare | `CF-Connecting-IP`(預設) | `http_cf_ipcountry`(預設) | 見 b |
+   | AWS CloudFront | `X-Forwarded-For` | `http_cloudfront_viewer_country` | 預設會快取、只允許 GET / HEAD、不轉大部分標頭(User-Agent 會變成 `Amazon CloudFront`)、Host 會換成來源主機。轉導頁的行為(behavior):cache policy 選 `CachingDisabled`、origin request policy 選 `AllViewerAndCloudFrontHeaders-2022-06`(會帶 Host、Cookie、參數、所有標頭和國家碼)、允許的方法選含 POST 的那組、來源通訊協定選 HTTPS only(主機憑證要包含轉導頁網域)。會加 `Via`(第 3 點) |
+   | Fastly | `X-Forwarded-For` | 沒有現成的標頭:VCL 的 `vcl_recv` 加 `set req.http.X-Country-Code = client.geo.country_code;`,`country_var` 設 `http_x_country_code` | 轉導頁路徑設成不快取(pass);來源設定不要改寫 Host |
+   | Akamai | `True-Client-IP`(要在 property 開啟) | 請 Akamai 管理員用 EdgeScape 的 `country_code` 另外帶一個兩碼國碼的標頭,`country_var` 設那個標頭 | 轉導頁路徑不快取;Forward Host Header 選 Incoming Host Header |
+   | 其他 CDN、負載平衡器 | 問 CDN 用哪個標頭帶訪客 IP;不知道就用 `X-Forwarded-For` | 問 CDN 有沒有國家碼標頭 | 照「要做到」的表逐項確認 |
+   | 沒有 CDN | 不用設(不 include `cdn-realip.conf`) | 不用改(沒有國家碼,這項自動跳過) | HTTPS 在既有 nginx 做即可 |
+
+   用 `X-Forwarded-For` 時,`cdn-realip.conf` 會取最後一個 IP(CDN 自己加上去的那個;前面的是訪客可以亂填的)。CDN 有多層轉送(分層快取、shielding)時最後一個可能是 CDN 自己的 IP,以 d 的檢查為準,不對就改用那家只放訪客 IP 的標頭。
+
+   各家後台的選項名稱會改版,以上以 2026 年的介面為準;設好後以 d 的檢查結果為準。
+
+   **d. 設好後確認**(套用第 5 點之後):手機用行動網路(不要連 Wi-Fi)開一次 `https://go.example.com/?from=test`,看判斷紀錄 `sudo grep bot_guard /opt/bot-gate/logs/error.log | tail -5` 那一次的 `bot_guard gate`:
+
+   | 看什麼 | 正常 | 不正常時 |
+   |---|---|---|
+   | `ip=` | 手機的 IP(手機上查「我的 IP」對照) | 是 CDN 的 IP:還原真實 IP 沒設好(a) |
+   | `reasons=` | 空的 | `proxy_headers`:CDN 加了 `Via`(c 第 3 點);`no_accept_language`、`accept_without_html`、`no_accept_encoding`、`chromium_without_sec_fetch`:CDN 沒把標頭原樣轉過來 |
+   | 手機最後到的網址 | `link=https://…` 開頭、沒有 `judge=f` | `link=http://`:CDN 到主機不是 HTTPS;有 `judge=f`:看是不是被快取、沒允許 POST、或 Host 被換掉 |
 
 5. 檢查並套用:
 
@@ -305,7 +363,7 @@ HTTPS 照你們原本的方式設定就好(certbot、買的憑證、CDN 都可�
 | 首頁網址對 | `curl -s "https://go.example.com/?from=test" -A "Mozilla/5.0" -H "Accept-Language: zh-TW" \| grep -o '"jf":"[^"]*"'` | `"jf":"https:\/\/www.example.com\/?link=...&from=test&judge=f"`(JSON 會把 `/` 寫成 `\/`) |
 | 真人走一次 | 手機和電腦各用無痕視窗開 `https://go.example.com/?from=test` | 轉頁約 1 秒後到 `https://www.example.com/?link=...&from=test` |
 | 判斷紀錄 | `sudo tail -f /opt/bot-gate/logs/error.log \| grep bot_guard` | 每次訪問有 `bot_guard gate`、`bot_guard verify` 的紀錄(怎麼看見 README「看 log」) |
-| 真實 IP | 用手機網路開轉導頁,看判斷紀錄的 `ip=` | 是手機的 IP(可以在手機上查「我的 IP」對照),不是 Cloudflare 的 IP(例如 `172.68.`、`162.158.` 開頭) |
+| 真實 IP、CDN 設定 | 用手機網路開轉導頁,看判斷紀錄的 `ip=`、`reasons=`(步驟 3.5 第 4 點 d) | `ip=` 是手機的 IP(可以在手機上查「我的 IP」對照),不是 CDN 的 IP(Cloudflare 例如 `172.68.`、`162.158.` 開頭);`reasons=` 是空的 |
 
 也可以從本機對線上跑自動測試(會打到頻率上限,接下來 1 分鐘你這段 IP 打開轉導頁都會直接是滑塊):
 
@@ -330,11 +388,10 @@ python tests/test_smoke.py https://go.example.com
 |---|---|
 | 換首頁網址 | 改轉導頁 server 的 `$bg_target_url` → `sudo nginx -t && sudo systemctl reload nginx`(判斷程式不用動) |
 | 換連結預覽卡片 | 改轉導頁 server 的 `$bg_preview_title` / `$bg_preview_desc` / `$bg_preview_image` → `sudo nginx -t && sudo systemctl reload nginx`。各平台會快取卡片,已經貼過的連結不一定馬上更新(FB 可用「分享偵錯工具」重新抓) |
-| 再加一個轉導頁網域 | DNS 指到主機 → 照步驟 3.5 第 2 點再加一個 server(自己的 `server_name`、憑證、`set $bg_target_url`),同樣 `include /etc/nginx/snippets/bot-gate.conf;` → `sudo nginx -t && sudo systemctl reload nginx`;Cloudflare 照第 4 點設定。判斷程式不用動 |
+| 再加一個轉導頁網域 | DNS 指到主機 → 照步驟 3.5 第 2 點再加一個 server(自己的 `server_name`、憑證、`set $bg_target_url`),同樣 `include` `cdn-realip.conf`(有 CDN 時)和 `bot-gate.conf` → `sudo nginx -t && sudo systemctl reload nginx`;CDN 照第 4 點設定。判斷程式不用動 |
 | 調門檻、秒數 | 改 `/opt/bot-gate/lua/bot_guard/config.lua`(設定說明見 README「常用設定」)→ `sudo systemctl reload bot-gate` |
-| 更新程式 | 專案裡改好 → `sudo cp -r sidecar/. /opt/bot-gate/` → `sudo systemctl reload bot-gate`(reload 不中斷服務,頻率計數會保留);`gate.js`、`gate.css` 改過的話,頁面引用的網址會自動換版本號,不用清 Cloudflare 快取 |
+| 更新程式 | 專案裡改好 → `sudo cp -r sidecar/. /opt/bot-gate/` → `sudo systemctl reload bot-gate`(reload 不中斷服務,頻率計數會保留);`gate.js`、`gate.css` 改過的話,頁面引用的網址會自動換版本號,不用清 CDN 快取 |
 | 換金鑰 | 建議每 3 個月一次,或程式碼給了外部的人、人員交接時:`openssl rand -hex 32` 產生新的 64 碼 → 改專案裡 `config.lua` 的 `secret` → 複製到 `/opt/bot-gate/lua/bot_guard/config.lua` → `sudo systemctl reload bot-gate`(不用 restart)。換的那一刻正在轉頁中的人會被要求重新整理一次。可以在行事曆設提醒 |
-| 對 Cloudflare 網段 | 每半年一次:打開 https://www.cloudflare.com/ips-v4 、ips-v6,跟 `/etc/nginx/conf.d/cloudflare-realip.conf` 比對,有新的就補上 → `sudo nginx -t && sudo systemctl reload nginx` |
 | 看誤擋 | `grep bot_guard /opt/bot-gate/logs/error.log`,看 `reasons=`(怎麼看見 README「看 log」);另外看首頁收到 `judge=f` 的比例,偏高時把 `fallback_seconds` 拉長到 5–6 |
 
 ### 6.1 判斷紀錄(log)
@@ -372,8 +429,10 @@ python tests/test_smoke.py https://go.example.com
 | `systemctl status bot-gate` 顯示 `config.lua 的 secret(金鑰)要設成 16 個字以上` | 金鑰空白或太短。`openssl rand -hex 32` 產生一把,改 `config.lua` 的 `secret`(步驟 3.2) |
 | 轉導頁顯示「此轉導頁還沒有設定首頁網址」,log 有 `首頁網址沒有設定或格式不對` | 那個轉導頁 server 沒有 `set $bg_target_url`,或寫錯格式(要 `https://` 開頭、不能有 `?`、`#`)。改好後 `sudo nginx -t && sudo systemctl reload nginx`(步驟 3.5) |
 | 轉導頁沒出現轉頁畫面,一打開就到首頁 | 判斷程式沒在跑(nginx error log 有 `connect() to 127.0.0.1:8081 failed`),這是保底行為,這段時間沒有判斷。看 `sudo systemctl status bot-gate` |
-| 很多人一打開就是滑塊,log 裡大家 IP 都一樣(而且是 Cloudflare 的 IP)、reasons 有 `rate_hard` | 沒有還原真實 IP:`/etc/nginx/conf.d/cloudflare-realip.conf` 沒放、或 Cloudflare 新增了網段(步驟 3.5 第 4 點) |
-| `link` 是 `http://` 開頭 | Cloudflare 的 SSL 模式是 Flexible,改成 Full (strict)(步驟 3.5 第 4 點) |
+| 很多人一打開就是滑塊,log 裡大家 IP 都一樣(而且是 CDN 的 IP)、reasons 有 `rate_hard` | 沒有還原真實 IP:轉導頁的 server 裡沒有 `include /etc/nginx/snippets/cdn-realip.conf;`,或 `real_ip_header` 不是這家 CDN 的標頭(步驟 3.5 第 4 點) |
+| `link` 是 `http://` 開頭 | CDN 到主機這段是 HTTP:Cloudflare 的 SSL 模式是 Flexible,改成 Full (strict);其他 CDN 把來源通訊協定改成 HTTPS(步驟 3.5 第 4 點) |
+| 每個訪客的 reasons 都有 `proxy_headers` | CDN 在請求加了 `Via` 標頭(CloudFront 等),見步驟 3.5 第 4 點 c 第 3 點 |
+| 每個訪客的 reasons 都有 `no_accept_language`、`no_accept_encoding` 之類 | CDN 沒把瀏覽器的標頭原樣轉給主機,照步驟 3.5 第 4 點的表設定(CloudFront 要用 `AllViewer…` 的 origin request policy) |
 | 活動連結擴散時很多人一打開就是滑塊,log 的 reasons 有 `rate_hard`,IP 都不一樣但前三碼相同 | 行動網路很多人共用同一段 IP,調高 `config.lua` 的 `rate_gate_soft`、`rate_gate_hard` |
 | `link` 的網址開頭是 `http://` | 轉導頁前面還有一層負責 HTTPS 的負載平衡器,nginx 以為是 http。把 `bot-gate.conf` 的 `X-Forwarded-Proto` 改成負載平衡器給的值 |
 | RHEL / CentOS:`connect() to 127.0.0.1:8081 failed (13: Permission denied)` | SELinux 不讓 nginx 連本機 port:`sudo setsebool -P httpd_can_network_connect 1` |

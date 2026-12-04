@@ -178,6 +178,8 @@ def _():
         assert s == 200, f"{ua} status={s}"
         assert 'property="og:title" content="點這裡前往網站"' in body, f"{ua} 沒有預設標題"
         assert "bg-data" not in body and TARGET not in body, f"{ua} 拿到轉頁頁面或首頁網址"
+        # 跟轉頁頁面同一個網址,不能讓 CDN 共用快取(不然真人會拿到這頁)
+        assert (h.get("Cache-Control") or "").startswith("private"), h.get("Cache-Control")
 
 
 if len(SECOND) == 2:
@@ -331,6 +333,31 @@ def _():
     assert gate_data(body).get("sl"), "沒帶 cookie 應該還是滑塊"
     _, _, body = get("/?from=P4", dict(BROWSER_HEADERS, Cookie=cookie.split(";")[0]))
     assert gate_data(body).get("sl"), "cookie 綁瀏覽器,換一個瀏覽器用應該無效"
+
+
+CDN = os.environ.get("CDN_GATE", "").split()
+if len(CDN) == 2:
+    # 接在頻率超限之後:這台測試機的 IP 區段已經超限(打開直接是滑塊),
+    # 換成 CDN 標頭帶的別段 IP 就不受影響 → 證明判斷程式用的是標頭裡的 IP
+    import socket
+
+    def gate_sl(base, extra):
+        req = urllib.request.Request(base + "/?from=CDN", headers=dict(BROWSER_HEADERS, **extra))
+        with OPENER.open(req, timeout=10) as r:
+            return bool(gate_data(r.read().decode("utf-8")).get("sl"))
+
+    @case("前面有 CDN(cdn-realip.conf):訪客 IP 從 CF-Connecting-IP 拿")
+    def _():
+        assert gate_sl(CDN[0], {}), "沒帶標頭應該用連線 IP(已超限 → 滑塊)"
+        assert not gate_sl(CDN[0], {"CF-Connecting-IP": "198.51.100.7"}), "標頭裡的 IP 沒被採用"
+
+    @case("前面有 CDN(X-Forwarded-For):取最後一個 IP(CDN 加的),前面訪客亂填的不算")
+    def _():
+        host, port = urllib.parse.urlparse(CDN[1]).netloc.split(":")
+        with socket.create_connection((host, int(port)), timeout=5) as s:
+            me = s.getsockname()[0]          # nginx 看到的連線 IP(已超限)
+        assert not gate_sl(CDN[1], {"X-Forwarded-For": "10.1.1.1, 198.51.100.8"}), "沒取到最後一個 IP"
+        assert gate_sl(CDN[1], {"X-Forwarded-For": f"198.51.100.9, {me}"}), "取到了最前面訪客亂填的 IP"
 
 
 fails = 0

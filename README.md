@@ -313,7 +313,7 @@ docker compose up -d --build      # 開起來
 
 1. 主機上裝 OpenResty(跟既有 nginx 分開,不影響原本的網站),判斷程式放 `/opt/bot-gate/`,用 systemd 服務 `bot-gate` 跑。
 2. 既有 nginx 新增一個轉導頁網域的 server 區塊,`include` 專案裡 `nginx/` 的設定片段。首頁網域的設定不用改。
-3. 上線前:改 `gate.html` 的首頁網址、換 `config.lua` 的金鑰 `secret`(跟 HTTPS 無關,之後每 3 個月換一次)、Cloudflare 的設定(還原真實 IP、SSL 用 Full (strict))。HTTPS 照原本的方式設定即可。
+3. 上線前:在轉導頁的 nginx server 設首頁網址 `$bg_target_url`、換 `config.lua` 的金鑰 `secret`(跟 HTTPS 無關,之後每 3 個月換一次)、有 CDN 時的設定(指定訪客 IP 的標頭名稱,不用 CDN 的 IP 網段資料;CDN 到主機也走 HTTPS;轉導頁不快取。各家 CDN 和沒有 CDN 怎麼設見 `deploy.md` 步驟 3.5 第 4 點)。HTTPS 照原本的方式設定即可。
 
 ---
 
@@ -333,7 +333,7 @@ docker compose up -d --build      # 開起來
 | `sidecar/conf/nginx.conf`                             | 判斷程式的路由設定                                               |
 | `sidecar/bot-gate.service`                            | systemd 服務檔                                                   |
 | `nginx/bot-gate-upstream.conf`、`nginx/bot-gate.conf` | 給既有 nginx 的設定片段                                          |
-| `nginx/cloudflare-realip.conf` | 前面有 Cloudflare 時還原訪客真實 IP 的設定 |
+| `nginx/cdn-realip.conf` | 前面有 CDN 時從 CDN 標頭取訪客真實 IP(只填標頭名稱,不用 IP 網段;預設 Cloudflare) |
 | `demo/nginx-site.conf` | 本機測試用的 nginx 設定(轉導頁 8080 → 首頁 8090、轉導頁 8082 → 首頁 8091) |
 | `demo/site/index.html`                                | 本機測試用的首頁,會顯示收到的參數                                |
 | `tests/`                                              | 自動測試                                                         |
@@ -356,7 +356,7 @@ docker compose up -d --build      # 開起來
 | `preview_title` / `preview_description` / `preview_image` | 「點這裡前往網站」/ 空 / 空 | 預覽卡片的預設內容;每個轉導頁可以在 nginx 用 `$bg_preview_title` / `_desc` / `_image` 各自設定 |
 | `link_param` / `judge_param`             | `link` / `judge`    | 帶給首頁的參數名稱                                                                                                             |
 | `pow_bits` / `pow_bits_suspicious`       | 15 / 17             | 瀏覽器運算的難度(可疑時加難)                                                                                                   |
-| `country_var` | Cloudflare 的國家碼 | 用來比對「IP 國家 vs 瀏覽器時區」。轉導頁網域放在 Cloudflare 後面時才有(Cloudflare 查 IP 所在國家,用 `CF-IPCountry` 標頭帶過來);沒有這個標頭這項自動跳過 |
+| `country_var` | CDN 帶的國家碼標頭(預設 Cloudflare 的 `CF-IPCountry`) | 用來比對「IP 國家 vs 瀏覽器時區」。CDN 查 IP 所在國家後用標頭帶過來;換 CDN 時改成那家的標頭(`deploy.md` 步驟 3.5 第 4 點 c);沒有這個標頭這項自動跳過 |
 
 ### 7.3 看 log
 
@@ -437,7 +437,7 @@ log 每次進站約 1 KB,不會自己變小;線上要設定每天輪替、留 14
 | `missing_window_chrome`        | 30   | 說自己是 Chrome 但缺少 Chrome 才有的物件(LINE、FB 等 App 內建瀏覽器也會中,見 7.6) |
 | `permission_inconsistent`      | 30   | 通知權限的回報前後矛盾(舊版 headless 的特徵)                                      |
 | `cdp_runtime_enabled`          | 25   | 有開發者工具連線的痕跡(自動化工具常見;自己開 F12 也會中,所以分數低)               |
-| `timezone_geo_mismatch:<國家>` | 25   | IP 所在國家跟瀏覽器時區對不上(代理常見;需要 Cloudflare 國家碼)                    |
+| `timezone_geo_mismatch:<國家>` | 25   | IP 所在國家跟瀏覽器時區對不上(代理常見;需要 CDN 的國家碼)                         |
 | `mobile_ua_without_touch`      | 25   | 說自己是手機但不能觸控                                                            |
 | `no_plugins`                   | 20   | 桌機 Chrome 但沒有任何外掛                                                        |
 | `no_webgl`                     | 15   | 完全不能畫 3D 圖                                                                  |
@@ -486,8 +486,9 @@ log 每次進站約 1 KB,不會自己變小;線上要設定每天輪替、留 14
 - **網路慢的真人可能被標假量**:3 秒內等不到結果就會被標 `judge=f`。上線初期看首頁收到 `judge=f` 的比例,偏高時拉長 `fallback_seconds`。
 - **LINE、FB 等 App 內建瀏覽器**:會中 `missing_window_chrome`(+30),單獨不會出滑塊,再加一項就會。目前不改,上線後看 log 裡這項的比例再決定。
 - **行動網路共用 IP**:同一段 IP 每分鐘超過 20 次就加分、超過 60 次一打開就是滑塊(不會被整段擋掉,真人滑過就能進首頁)。活動連結短時間大量擴散時可能讓很多真人多滑一次,看 log 裡 `rate_soft` / `rate_hard` 調整設定。
-- **前面有 Cloudflare**:nginx 一定要還原真實 IP(`nginx/cloudflare-realip.conf`,`deploy.md` 步驟 3.5),不然所有人都是 Cloudflare 的 IP,很快就全部被當成太頻繁、一打開都是滑塊;SSL 模式要用 Full (strict)。
+- **前面有 CDN**:nginx 一定要還原真實 IP(轉導頁 server 裡 include `nginx/cdn-realip.conf`,只要填 CDN 用哪個標頭帶 IP,不用 CDN 的 IP 網段;`deploy.md` 步驟 3.5 第 4 點),不然所有人都是 CDN 的 IP,很快就全部被當成太頻繁、一打開都是滑塊;CDN 到主機也要走 HTTPS(Cloudflare 用 Full (strict));轉導頁不能被 CDN 快取;Host、標頭、Cookie 要原樣轉給主機、要允許 POST。會在請求加 `Via` 的 CDN(例如 CloudFront)要在 nginx 拿掉這個標頭,不然每個人都 +15 分。
 - **HTTP 部署少兩項檢查**:`Sec-Fetch-*`、`Sec-CH-UA` 只在 HTTPS 檢查。
-- **不檢查 IP 清單**:資料中心、代理的 IP 清單要一直更新,目前不做;代理改靠「IP 國家 vs 時區」(需要 Cloudflare)。要加回可參考 git 第一個 commit(`2a8e517`)。
+- **不驗證 IP 標頭是不是 CDN 帶的**:為了不用維護 CDN 的 IP 網段,nginx 直接相信 CDN 的 IP 標頭。繞過 CDN 直接連主機、自己帶這個標頭的程式可以假造 IP,頻率限制和滑塊失敗上限對它無效;瀏覽器偵測、計算挑戰、滑塊本身照常有效,經過 CDN 的流量不受影響。之後真的在 log 看到大量假造的 IP,再考慮加回 CDN 網段清單、或讓 CDN 帶密鑰標頭。
+- **不檢查 IP 清單**:資料中心、代理的 IP 清單要一直更新,目前不做;代理改靠「IP 國家 vs 時區」(需要 CDN 帶國家碼)。要加回可參考 git 第一個 commit(`2a8e517`)。
 - **會擋搜尋引擎**:轉導頁網域不會被 Google 收錄(首頁不受影響)。
 - **滑塊不能用鍵盤操作**:有無障礙需求時要另外提供驗證方式。

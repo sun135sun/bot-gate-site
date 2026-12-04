@@ -63,8 +63,9 @@ local _M = {
     -- 不用改這裡:sidecar/conf/nginx.conf 的 init_by_lua 會設成 true(只聽本機,標頭一定由既有 nginx 覆寫)
     trust_forwarded_proto = false,
 
-    -- 國家碼標頭:Cloudflare 查 IP 所在國家後帶的 CF-IPCountry。沒有這個標頭時「IP 國家 vs 時區」這項自動跳過
-    -- 寫成 ngx.var 的變數名稱:http_ + 小寫 + 底線
+    -- 國家碼標頭:CDN 查 IP 所在國家後帶的兩碼國碼,預設是 Cloudflare 的 CF-IPCountry。沒有這個標頭時「IP 國家 vs 時區」這項自動跳過
+    -- 寫成 ngx.var 的變數名稱:http_ + 小寫 + 底線,例如 CloudFront 的 CloudFront-Viewer-Country 寫成 http_cloudfront_viewer_country
+    -- (各家 CDN 見 deploy.md 步驟 3.5 第 4 點 c)
     country_var         = "http_cf_ipcountry",
 
     -- 是否在 error.log 記錄每次判定原因(調參時很有用)
