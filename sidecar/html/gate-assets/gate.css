@@ -1,41 +1,48 @@
+/* 跟轉導後的首頁同一套風格:黑底 + 上方咖啡色光暈、橘色漸層按鈕帶光暈、米金色文字。
+   首頁只有深色版,所以這裡固定深色,不跟系統的淺色 / 深色模式切換 */
 :root {
-  --bg: #f4f1ea;
-  --card: #fffdf8;
-  --ink: #1f1d1a;
-  --muted: #6d675d;
-  --line: #e3ddd1;
-  --accent: #2f6f5e;
-  --accent-soft: #dcebe5;
-  --warn: #b5562f;
-  --warn-soft: #f6e3d9;
+  color-scheme: dark;
+  --bg: #0a0705;
+  --glow: rgba(122, 64, 22, .55);
+  --card: rgba(22, 15, 10, .88);
+  --ink: #f6e7cf;
+  --muted: #b39a7c;
+  --line: rgba(232, 137, 74, .22);
+  --accent: #e8894a;
+  --accent-hi: #f2a865;
+  --accent-lo: #c45e2c;
+  --accent-soft: rgba(232, 137, 74, .16);
+  --btn: linear-gradient(135deg, var(--accent-hi), var(--accent-lo));
+  --btn-glow: 0 0 16px -2px rgba(232, 137, 74, .45);
+  --warn: #ffb27a;
+  --err: #ff8a6b;
   --radius: 18px;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #15140f; --card: #1f1d18; --ink: #efe9dd; --muted: #a39b8c;
-    --line: #34302a; --accent: #6bc0a5; --accent-soft: #23362f;
-    --warn: #e08a62; --warn-soft: #3a2a21;
-  }
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body {
   margin: 0; display: grid; place-items: center; padding: 16px;
-  background: var(--bg); color: var(--ink);
-  font: 16px/1.6 "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  background: radial-gradient(ellipse 90% 60% at 50% -10%, var(--glow), transparent 70%) var(--bg);
+  color: var(--ink);
+  font: 16px/1.6 "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
 }
 .card {
   width: min(420px, 100%); background: var(--card); border: 1px solid var(--line);
-  border-radius: var(--radius); padding: 32px 28px 28px; text-align: center;
-  box-shadow: 0 20px 50px -30px rgba(0,0,0,.35);
+  border-radius: var(--radius); padding: 28px 28px 28px; text-align: center;
+  box-shadow: 0 24px 60px -30px rgba(0,0,0,.9), 0 0 40px -20px rgba(232,137,74,.35);
 }
-.brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--muted); font-size: 14px; letter-spacing: .08em; }
-.logo { width: 18px; height: 18px; border-radius: 6px; background: var(--accent); transform: rotate(45deg) scale(.8); }
-h1 { font-size: 21px; margin: 6px 0 4px; letter-spacing: .02em; }
+/* 首頁頁首的橘色分隔線 */
+.brand {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  padding-bottom: 14px; border-bottom: 2px solid var(--accent);
+  font-weight: 700; color: var(--accent-hi); font-size: 15px; letter-spacing: .12em;
+}
+.logo { width: 18px; height: 18px; border-radius: 5px; background: var(--btn); transform: rotate(45deg) scale(.8); box-shadow: var(--btn-glow); }
+h1 { font-size: 20px; margin: 6px 0 4px; letter-spacing: .02em; color: var(--accent-hi); }
 .desc { margin: 0; color: var(--muted); font-size: 15px; }
 
-.status { width: 56px; height: 56px; margin: 24px auto 14px; position: relative; }
-.status svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transition: opacity .25s; }
+.status { width: 56px; height: 56px; margin: 22px auto 14px; position: relative; }
+.status svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transition: opacity .25s; filter: drop-shadow(0 0 6px rgba(232,137,74,.5)); }
 .ring { stroke: var(--accent); stroke-dasharray: 90 40; animation: spin 1s linear infinite; }
 .check { stroke: var(--accent); stroke-dasharray: 40; stroke-dashoffset: 40; }
 .shield { stroke: var(--warn); }
@@ -48,39 +55,44 @@ h1 { font-size: 21px; margin: 6px 0 4px; letter-spacing: .02em; }
 
 .go { margin-top: 20px; }
 .bar { height: 4px; border-radius: 4px; background: var(--accent-soft); overflow: hidden; }
-.bar span { display: block; height: 100%; width: 0; background: var(--accent); }
+.bar span { display: block; height: 100%; width: 0; background: var(--btn); box-shadow: var(--btn-glow); }
+/* 首頁的橘色按鈕:圓角方塊、漸層、外光暈 */
 .btn {
-  display: inline-block; margin-top: 18px; padding: 10px 22px; border-radius: 999px;
-  background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; font-size: 15px;
+  display: block; margin-top: 18px; padding: 12px 22px; border-radius: 12px;
+  background: var(--btn); color: #fff; text-decoration: none; font-weight: 700; font-size: 16px;
+  letter-spacing: .04em; text-shadow: 0 1px 2px rgba(0,0,0,.35); box-shadow: var(--btn-glow);
+  transition: filter .15s, box-shadow .15s;
 }
-.btn:focus-visible { outline: 3px solid var(--accent-soft); outline-offset: 2px; }
+.btn:hover { filter: brightness(1.08); box-shadow: 0 0 22px -2px rgba(232,137,74,.6); }
+.btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 
 .slider { margin-top: 20px; }
 .hint { margin: 0 0 12px; font-size: 14px; color: var(--muted); }
 .track {
   --knob: 48px;
-  position: relative; height: 52px; border-radius: 14px; background: var(--bg);
+  position: relative; height: 52px; border-radius: 12px; background: #140d08;
   border: 1px solid var(--line); touch-action: none; user-select: none; -webkit-user-select: none;
 }
 .target {
-  position: absolute; top: 3px; bottom: 3px; width: var(--knob); border-radius: 11px;
-  border: 2px dashed var(--warn); background: var(--warn-soft);
+  position: absolute; top: 3px; bottom: 3px; width: var(--knob); border-radius: 10px;
+  border: 2px dashed var(--accent-hi); background: var(--accent-soft);
 }
-.fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 14px 0 0 14px; background: var(--accent-soft); }
+.fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 12px 0 0 12px; background: var(--accent-soft); }
 .knob {
-  position: absolute; left: 0; top: 1px; width: var(--knob); height: 48px; border-radius: 13px;
-  background: var(--card); border: 1px solid var(--line); display: grid; place-items: center;
-  box-shadow: 0 4px 12px -4px rgba(0,0,0,.3); cursor: grab;
+  position: absolute; left: 0; top: 1px; width: var(--knob); height: 48px; border-radius: 11px;
+  background: var(--btn); display: grid; place-items: center;
+  box-shadow: var(--btn-glow); cursor: grab;
 }
 .knob:active { cursor: grabbing; }
-.knob svg { width: 22px; height: 22px; fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.knob svg { width: 22px; height: 22px; fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 .track.busy { opacity: .6; pointer-events: none; }
 .track.shake { animation: shake .35s; }
 @keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
-.msg { min-height: 1.6em; margin: 10px 0 0; font-size: 14px; color: var(--warn); }
-.err { margin: 18px 0 0; color: var(--warn); font-size: 14px; }
+.msg { min-height: 1.6em; margin: 10px 0 0; font-size: 14px; color: var(--err); }
+.err { margin: 18px 0 0; color: var(--err); font-size: 14px; }
 
 @media (prefers-reduced-motion: reduce) {
   .ring { animation-duration: 3s; }
   .track.shake { animation: none; }
+  .btn { transition: none; }
 }

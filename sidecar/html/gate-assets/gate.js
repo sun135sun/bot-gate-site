@@ -202,8 +202,8 @@
   // ── 結果:正常流量 ───────────────────────────────────────────
   function goHome(url, delay) {
     setState('ok');
-    $('title').textContent = '確認完成';
-    $('desc').textContent = '即將為你前往首頁…';
+    $('title').textContent = '确认完成';
+    $('desc').textContent = '即将为你前往首页…';
     const btn = $('goNow');
     btn.href = url;
     $('go').hidden = false;
@@ -215,7 +215,7 @@
 
   function fail(msg) {
     setState('blocked');
-    $('title').textContent = '暫時無法前往';
+    $('title').textContent = '暂时无法前往';
     $('desc').textContent = '';
     const e = $('err'); e.textContent = msg; e.hidden = false;
   }
@@ -225,8 +225,8 @@
 
   function showSlider(res) {
     setState('challenge');
-    $('title').textContent = '請完成驗證';
-    $('desc').textContent = '我們需要確認你不是自動程式。';
+    $('title').textContent = '请完成验证';
+    $('desc').textContent = '需要确认你不是自动程式。';
     $('go').hidden = true;                    // 不提供「立即前往」
     $('slider').hidden = false;
     slide = { sid: res.sid, target: res.target };
@@ -289,29 +289,29 @@
     const ratio = d.x / r;
     if (ratio < 0.05) { moveKnob(0); return; }
     track.classList.add('busy');
-    $('sliderMsg').textContent = '驗證中…';
+    $('sliderMsg').textContent = '验证中…';
     try {
       const res = await post('/bg/slider', { sid: slide.sid, x: ratio, w: r, track: d.pts });
       if (res.ok) {
         clearFake();
         $('slider').hidden = true;
         setState('ok');
-        $('title').textContent = '驗證完成';
-        $('desc').textContent = '正在前往首頁…';
+        $('title').textContent = '验证完成';
+        $('desc').textContent = '正在前往首页…';
         setTimeout(() => location.replace(res.url || '/'), 500);
         return;
       }
       // 失敗次數到上限:當成假量
       if (res.action === 'judge') { goJudged(res.url); return; }
-      if (res.action === 'block') { $('slider').hidden = true; fail(res.msg || '嘗試次數過多,請稍後再試。'); return; }
+      if (res.action === 'block') { $('slider').hidden = true; fail(res.msg || '尝试次数过多,请稍后再试。'); return; }
       if (res.action === 'reload') { location.reload(); return; }
       slide = { sid: res.sid, target: res.target };
       track.classList.add('shake');
       setTimeout(() => track.classList.remove('shake'), 400);
-      $('sliderMsg').textContent = res.msg || '驗證未通過,請再試一次';
+      $('sliderMsg').textContent = res.msg || '验证未通过,请再试一次';
       moveKnob(0); layoutTarget();
     } catch (_) {
-      $('sliderMsg').textContent = '網路錯誤,請再試一次';
+      $('sliderMsg').textContent = '网路错误,请再试一次';
       moveKnob(0);
     } finally {
       track.classList.remove('busy');
@@ -364,13 +364,13 @@
       if (res.action === 'go') goHome(res.url || '/', res.delay || 1200);
       else if (res.action === 'slider') showSlider(res);
       else if (res.action === 'reload') location.reload();
-      else fail('無法完成連線確認,請稍後再試。');
+      else fail('无法完成连线确认,请稍后再试。');
     } catch (_) {
       // 連線失敗(手機網路抖動、判斷程式剛好重啟):有 3 秒保底的話不取消,時間到照保底轉走,
       // 不讓真人卡在錯誤畫面;保底關掉(fallback_seconds = 0)才顯示錯誤
       if (data.jf && data.fb > 0) return;
       decided = true;
-      fail('連線發生問題,請重新整理頁面。');
+      fail('连线发生问题,请重新整理页面。');
     }
   });
 })();
