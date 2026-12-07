@@ -1,20 +1,109 @@
 #!/usr/bin/env bash
+# =============================================================================
+# 轉導頁一鍵部署(Ubuntu 24.04,主機上已經有或還沒裝 nginx 都可以)
+# =============================================================================
+#
+# 用法(在專案資料夾 bot-gate-site/ 裡執行):
+#
+#   1. 改下面「要改的設定」那幾行(至少 GATE_DOMAIN、TARGET_URL),或在指令後面用「名稱=值」帶:
+#        sudo sh deploy.sh
+#        sudo sh deploy.sh GATE_DOMAIN=go.example.com TARGET_URL=https://www.example.com/
+#   2. 跑完最後會印出檢查結果;全部 OK 就裝好了。
+#
+# 會做的事(重跑也安全,重跑 = 更新程式):
+#   1. 沒裝 nginx 就裝(apt 的 nginx);已經有的 nginx 不動它原本的網站
+#   2. 裝 OpenResty(判斷程式用,跟 nginx 分開,只聽 127.0.0.1:SIDECAR_PORT),關掉它自帶要搶 80 port 的服務
+#   3. 判斷程式複製到 /opt/bot-gate/,建 botgate 帳號,用 systemd 服務 bot-gate 跑
+#      - 金鑰(config.lua 的 secret):第一次裝自動產生一把新的;重跑時沿用線上那把(不會讓正在轉頁的人失效)。
+#        要換金鑰:sudo sh deploy.sh ROTATE_SECRET=1
+#   4. nginx 新增轉導頁網域的設定:/etc/nginx/conf.d/bot-gate-<網域>.conf(每個網域一個檔案)
+#      - 這台只開 HTTP(HTTP_PORT),不用憑證:HTTPS 由前面的 CDN 處理
+#      - 前面有 CDN:填 CDN_IP_HEADER(訪客 IP 的標頭名稱),不用 CDN 的 IP 網段資料
+#      - 改設定前會先備份到 /var/backups/bot-gate/,nginx -t 沒過就自動還原、不 reload
+#   5. 設定 log 輪替(/etc/logrotate.d/bot-gate,每天一份、留 14 天)
+#   6. 檢查:判斷程式、轉導頁、AI 爬蟲會不會被擋、首頁網址對不對
+#
+# HTTPS 在 CDN 設定(這支腳本不處理憑證):
+#   - 訪客 → CDN 用 HTTPS;CDN → 這台用 HTTP(Cloudflare:SSL/TLS 加密模式選「彈性 Flexible」;
+#     CloudFront:來源通訊協定選 HTTP only;其他 CDN:回源用 HTTP、port 跟 HTTP_PORT 一樣)
+#   - CDN 設定「一律使用 HTTPS」(http 自動轉 https):這台只有 HTTP,沒辦法自己把訪客轉到 https
+#   - 判斷程式靠 CDN 帶的 X-Forwarded-Proto 知道訪客用的是 https(沒帶就當成 https),
+#     所以 link 是 https:// 開頭、只在 HTTPS 做的檢查照常
+#   - 代價:CDN 到這台這段沒有加密(deploy.md 手動部署建議的是 CDN 到主機也走 HTTPS,這支腳本為了不用管憑證改成這樣)
+#   - 沒有 CDN 時轉導頁就只有 HTTP,只適合測試;正式上線沒有 CDN 的話照 deploy.md 手動設憑證
+#
+# 多個轉導頁網域:每個網域各跑一次,只換 GATE_DOMAIN、TARGET_URL,判斷程式共用一個:
+#   sudo sh deploy.sh GATE_DOMAIN=go1.example.com TARGET_URL=https://www.a.com/
+#   sudo sh deploy.sh GATE_DOMAIN=go2.example.com TARGET_URL=https://www.b.com/
+#   每個網域只多一個 /etc/nginx/conf.d/bot-gate-<網域>.conf,其他檔案共用。
+#
+# 萬用網域(某個網域底下所有子網域都是轉導頁):GATE_DOMAIN 寫成 *.example.com(指令裡要加單引號):
+#   sudo sh deploy.sh 'GATE_DOMAIN=*.example.com' TARGET_URL=https://www.example.com/
+#   - 設定檔是 /etc/nginx/conf.d/bot-gate-_.example.com.conf(* 換成 _)
+#   - a.example.com、a.b.example.com 都會進轉導頁;example.com 本身不會(要的話另外部署一次 GATE_DOMAIN=example.com)
+#   - 已經寫在 nginx 裡的完整網域優先:同一台已經有 www.example.com 的網站,或用 deploy.sh 另外部署了
+#     go.example.com(可以轉到不同首頁),這些網域照原本的設定,不會進萬用網域的轉導頁
+#   - DNS、CDN 也要設萬用紀錄(Cloudflare:新增名稱 * 的 A 紀錄、打開代理);CDN 的免費憑證通常只涵蓋
+#     一層子網域(a.example.com 可以,a.b.example.com 的 HTTPS 會失敗),發出去的連結用一層的就好
+#   - 首頁網域不能被萬用網域包進去(例如首頁 www.example.com 的 DNS 也指到這台),不然會一直轉回轉導頁
+#   - 移除:sudo sh un_deploy.sh 'GATE_DOMAIN=*.example.com'
+#
+#   注意:CDN_IP_HEADER、COUNTRY_HEADER、STRIP_VIA、SIDECAR_PORT 寫進的是共用檔案,所有轉導頁網域
+#   只能用同一組值(建議直接改在下面的設定區,指令只帶 GATE_DOMAIN、TARGET_URL)。
+#   這台已經有其他轉導頁網域、這次的值又跟上次不一樣時,腳本會列出差異並停止(不然先前的網域會被默默改掉);
+#   確定要一起改掉所有網域的設定,加 FORCE=1 再跑。上次的值記在 /etc/bot-gate/deploy.env。
+#   同一時間只能跑一個 deploy.sh(第二個會直接停止)。
+# 首頁網域的 nginx 設定不用改,這支腳本也不會動它。
+#
+# 只讓某些路徑當轉導頁(例如只有 go.example.com/ccc):GATE_PATHS 填路徑,其他路徑一律回 403:
+#   sudo sh deploy.sh GATE_DOMAIN=go.example.com TARGET_URL=https://www.example.com/ GATE_PATHS=/ccc
+#   - 也可以直接寫在網域後面:'GATE_DOMAIN=*.example.com/ccc'(跟 GATE_PATHS=/ccc 一樣):
+#     go1.example.com/ccc、go2.example.com/ccc 都會轉頁,go1.example.com/ 和其他路徑回 403
+#   - 多個路徑用空白隔開(指令裡要加引號):'GATE_PATHS=/ccc /ddd',全部轉到同一個 TARGET_URL
+#   - /ccc 包含底下的路徑:/ccc、/ccc/、/ccc/abc 都是轉導頁;/cccd、/ 會回 403;路徑分大小寫
+#   - 判斷程式自己要用的 /bg/、/gate-assets/、/robots.txt、/favicon.ico 一定會開著,不能拿來當 GATE_PATHS
+#   - 空白(預設)= 跟以前一樣,整個網域每個路徑都是轉導頁
+#   - 每個轉導頁網域各自設定;萬用網域設了的話,底下每個子網域都只有這些路徑是轉導頁
+#
+# 轉頁畫面風格(同一台的多個轉導頁網域各用各的):GATE_STYLE 填風格名稱:
+#   sudo sh deploy.sh GATE_DOMAIN=go.example.com TARGET_URL=https://www.example.com/ GATE_STYLE=ai
+#   - 空白(預設)= sidecar/html/gate.html + gate-assets/gate.css(原始版)
+#   - ai = sidecar/html/gate-ai.html + gate-assets/gate-ai.css(米白咖啡色),oh = gate-oh.html + gate-oh.css(黑底橘色)
+#   - 要新增風格就照這個檔名多放一組(名稱只能小寫英數字)
+#   - 每個轉導頁網域各自設定,寫進該網域的 /etc/nginx/conf.d/bot-gate-<網域>.conf($bg_style)
+#   - 判斷程式是共用的,重跑 deploy.sh 會更新所有網域用的頁面檔案;之前用舊版 deploy.sh 部署、
+#     設定檔裡沒有 $bg_style 的網域會用 gate.html,要換風格就用那個網域的設定加 GATE_STYLE 重跑一次
+#
+# 換首頁網址 / 換 CDN / 改 GATE_PATHS / 改 GATE_STYLE:改設定後重跑一次。
+# 預覽卡片標題等選用設定:直接改 /etc/nginx/conf.d/bot-gate-<網域>.conf 裡的 $bg_preview_*,
+#   但重跑 deploy.sh 會覆寫這個檔案,改了的話之後重跑前要先抄下來。
+#
+# 移除某個轉導頁網域:
+#   sudo rm /etc/nginx/conf.d/bot-gate-<網域>.conf && sudo nginx -t && sudo systemctl reload nginx
+# 整個停用判斷程式(轉導頁會直接帶人去首頁):sudo systemctl disable --now bot-gate
+#
+# 詳細原理、各家 CDN 的後台設定、常見問題見 deploy.md、README.md(這支腳本照 deploy.md 的步驟自動化)。
+# =============================================================================
+
+# ---------------------------- 要改的設定 ----------------------------
 GATE_DOMAIN="*.aiaaaiii.cc"          # 轉導頁網域(發出去的連結用這個),DNS 要指到這台;可以寫 *.example.com(見上面「萬用網域」)
 TARGET_URL="https://ai-a-i.aiaaaiii.top/ai" # 判斷完要轉去的首頁:http(s):// 開頭,可以有路徑,不能有 ? 或 #
 HTTP_PORT=80                          # nginx 對外的 HTTP port(CDN 回源連這個 port)
 # 只讓這些路徑當轉導頁,其他路徑回 403(空白分隔,例:"/ccc" 或 "/ccc /ddd");空白 = 整個網域都是轉導頁
 GATE_PATHS="/ddd"                         # 也可以寫在網域後面:GATE_DOMAIN="*.example.com/ccc"
+# 轉頁畫面風格:空白 = gate.html(原始版);ai、oh = gate-ai.html、gate-oh.html(sidecar/html/gate-<名稱>.html + gate-assets/gate-<名稱>.css)
+GATE_STYLE="ai"
 
 # 轉導頁前面有 CDN 時填訪客 IP 的標頭,沒有 CDN 留空白(沒有 CDN 時千萬不要亂填,不然訪客可以自己帶標頭假造 IP):
 #   Cloudflare: CF-Connecting-IP   Akamai: True-Client-IP   CloudFront、Fastly、其他: X-Forwarded-For
-CDN_IP_HEADER=""
+CDN_IP_HEADER="X-Forwarded-For"
 # 國家碼標頭(選用),空白 = 用 config.lua 的預設(Cloudflare 的 CF-IPCountry,沒有這個標頭時自動跳過這項檢查)
 #   例:CloudFront 填 CloudFront-Viewer-Country
 COUNTRY_HEADER=""
 # CDN 會在請求加 Via 標頭(例如 CloudFront)時設 1,不然每個訪客都 +15 分(見 deploy.md 3.5 第 4 點 c)
 STRIP_VIA=0
 
-SIDECAR_PORT=8082                   # 判斷程式只聽本機的這個 port,跟別的程式衝突才要改
+SIDECAR_PORT=8081                     # 判斷程式只聽本機的這個 port,跟別的程式衝突才要改
 # --------------------------------------------------------------------
 
 # 用 sh 執行時(Ubuntu 的 sh 是 dash)改用 bash 重跑:下面用到 bash 的語法
@@ -31,7 +120,7 @@ ROTATE_SECRET=0
 FORCE=0
 for arg in "$@"; do
     case "$arg" in
-        GATE_DOMAIN=*|TARGET_URL=*|HTTP_PORT=*|GATE_PATHS=*|CDN_IP_HEADER=*|COUNTRY_HEADER=*|STRIP_VIA=*|SIDECAR_PORT=*|ROTATE_SECRET=*|FORCE=*)
+        GATE_DOMAIN=*|TARGET_URL=*|HTTP_PORT=*|GATE_PATHS=*|GATE_STYLE=*|CDN_IP_HEADER=*|COUNTRY_HEADER=*|STRIP_VIA=*|SIDECAR_PORT=*|ROTATE_SECRET=*|FORCE=*)
             printf -v "${arg%%=*}" '%s' "${arg#*=}" ;;
         -h|--help) sed -n '2,/^# -* 要改的設定 -*$/p' "$0" | sed '$d'; exit 0 ;;
         *) die "看不懂的參數:$arg(格式是 名稱=值,可用的名稱見檔案開頭的設定)" ;;
@@ -116,6 +205,13 @@ if [ ${#gate_paths[@]} -gt 0 ]; then
     GATE_PATHS="${gate_paths[*]}"                  # 多餘的空白拿掉,顯示用
     CHECK_PATH=${gate_paths[0]}
 fi
+# GATE_STYLE 會拼成檔名、寫進 nginx 設定,只接受小寫英數字;兩個檔案都要在(判斷程式找不到會改用 gate.html,這裡先擋)
+if [ -n "$GATE_STYLE" ]; then
+    styles=$(cd "$SRC/sidecar/html" && ls gate-*.html 2>/dev/null | sed 's/^gate-//; s/\.html$//' | tr '\n' ' ' || true)
+    [[ "$GATE_STYLE" =~ ^[a-z0-9]{1,32}$ ]] || die "GATE_STYLE 只能是小寫英數字:$GATE_STYLE(可用的風格:${styles:-沒有})"
+    [ -f "$SRC/sidecar/html/gate-$GATE_STYLE.html" ] && [ -f "$SRC/sidecar/html/gate-assets/gate-$GATE_STYLE.css" ] \
+        || die "找不到風格 $GATE_STYLE:要有 sidecar/html/gate-$GATE_STYLE.html 和 sidecar/html/gate-assets/gate-$GATE_STYLE.css(可用的風格:${styles:-沒有},空白 = gate.html)"
+fi
 for p in HTTP_PORT SIDECAR_PORT; do
     [[ "${!p}" =~ ^[0-9]+$ ]] && [ "${!p}" -ge 1 ] && [ "${!p}" -le 65535 ] || die "$p 不是正確的 port:${!p}"
 done
@@ -169,7 +265,17 @@ fi
 if ss -Hltn "sport = :$SIDECAR_PORT" 2>/dev/null | grep -q . && ! systemctl is-active -q bot-gate 2>/dev/null; then
     die "127.0.0.1:$SIDECAR_PORT 已經被其他程式使用,換一個 SIDECAR_PORT"
 fi
-ok "轉導頁 $GATE_DOMAIN${GATE_PATHS:+(只有 $GATE_PATHS,其他路徑 403)} → 首頁 $TARGET_URL(HTTP port $HTTP_PORT,CDN 標頭=${CDN_IP_HEADER:-沒有 CDN})"
+ok "轉導頁 $GATE_DOMAIN${GATE_PATHS:+(只有 $GATE_PATHS,其他路徑 403)} → 首頁 $TARGET_URL(HTTP port $HTTP_PORT,CDN 標頭=${CDN_IP_HEADER:-沒有 CDN},風格=${GATE_STYLE:-預設 gate.html})"
+# 判斷程式共用,這次會更新所有網域用的頁面檔案:列出其他網域各用哪個風格,舊版 deploy.sh 部署的(沒有 $bg_style)會用 gate.html
+for f in $others; do
+    st=$(sed -n 's/^[[:space:]]*set \$bg_style \([a-z0-9]*\);.*/\1/p' "$f" | head -1)
+    d=$(sed -n 's/^[[:space:]]*server_name \([^;]*\);.*/\1/p' "$f" | head -1)
+    if [ -n "$st" ]; then
+        ok "這台的其他轉導頁 ${d:-$f}:風格=$st"
+    else
+        warn "這台的其他轉導頁 ${d:-$f}:設定檔裡沒有 \$bg_style,轉頁畫面會用預設的 gate.html;要用別的風格就用那個網域的設定加 GATE_STYLE 重跑"
+    fi
+done
 
 # =============================================================================
 say "1. 安裝 nginx、OpenResty"
@@ -344,6 +450,11 @@ gate_body() {
     # set \$bg_preview_desc  "活動說明";
     # set \$bg_preview_image https://www.example.com/og.jpg;
 EOF
+    if [ -n "$GATE_STYLE" ]; then
+        echo "    set \$bg_style $GATE_STYLE;     # 轉頁畫面用 gate-$GATE_STYLE.html(deploy.sh 的 GATE_STYLE)"
+    else
+        echo "    # 轉頁畫面用預設的 gate.html(deploy.sh 的 GATE_STYLE 空白);換風格用 GATE_STYLE 重跑"
+    fi
     [ -z "$CDN_IP_HEADER" ] || echo "    include /etc/nginx/snippets/cdn-realip.conf;    # 前面有 CDN:訪客 IP 從 $CDN_IP_HEADER 拿"
     echo "    include /etc/nginx/snippets/bot-gate.conf;"
 }
@@ -414,18 +525,24 @@ fails=0
 # 判斷程式會在只有網域的首頁網址後面補 /(https://www.a.com → https://www.a.com/),比對前照樣補
 target_norm=$TARGET_URL; [[ "$TARGET_URL" =~ ^https?://[^/]+/ ]] || target_norm="$TARGET_URL/"
 target_json=${target_norm//\//\\/}      # 頁面裡的 JSON 會把 / 寫成 \/
+css="gate${GATE_STYLE:+-$GATE_STYLE}.css"     # 這個網域的轉頁頁面引用的 css
 # systemctl reload nginx 回來時新設定不一定已經生效(新的 worker 還在起來),最多等 10 秒。
-# 要等到頁面裡出現首頁網址才算生效:只看 200 不準,舊設定或判斷程式連不上時的保底頁也是 200
+# 要等到頁面裡的首頁網址和風格都對了才算生效:只看 200 不準,舊設定或判斷程式連不上時的保底頁也是 200;
+# 只看首頁網址也不準,重跑同一個網域時舊設定的首頁網址一樣,會檢查到舊設定(例如還沒換風格)
 for _ in $(seq 1 20); do
     resp=$(probe -w '\n%{http_code}' -A "$UA" -H 'Accept-Language: zh-TW' -H 'Accept: text/html' "$base$CHECK_PATH?from=deploy-check" || true)
     code=${resp##*$'\n'}; body=${resp%$'\n'*}
-    case "$body" in *"\"jf\":\"$target_json?"*) break ;; esac
+    case "$body" in *"\"jf\":\"$target_json?"*"/gate-assets/$css?"*|*"/gate-assets/$css?"*"\"jf\":\"$target_json?"*) break ;; esac
     sleep 0.5
 done
 [ "$code" = 200 ] && ok "轉導頁打得開($code)" || { warn "轉導頁回 $code(預期 200)"; fails=1; }
 case "$body" in
     *"\"jf\":\"$target_json?"*) ok "判斷完會轉到 $TARGET_URL" ;;
     *) warn "頁面裡找不到首頁網址 $TARGET_URL(nginx 是不是有別的設定也用了這個網域?)"; fails=1 ;;
+esac
+case "$body" in
+    *"/gate-assets/$css?"*) ok "轉頁畫面風格:${GATE_STYLE:-預設}($css)" ;;
+    *) warn "轉頁畫面沒有用 $css(sudo tail $APP/logs/error.log 看有沒有「找不到」風格的訊息)"; fails=1 ;;
 esac
 code=$(probe -o /dev/null -w '%{http_code}' -A "GPTBot/1.2" "$base$CHECK_PATH?from=deploy-check" || true)
 [ "$code" = 403 ] && ok "AI 爬蟲會被擋(403)" || { warn "AI 爬蟲回 $code(預期 403)"; fails=1; }

@@ -158,6 +158,26 @@ server {
 
 各平台會快取預覽卡片,改了內容後已經貼過的連結不一定馬上更新(FB 可以用「分享偵錯工具」重新抓)。
 
+### 轉頁畫面風格(可選)
+
+同一台主機的多個轉導頁網域共用一個判斷程式,但轉頁畫面可以各用各的風格(配合各自的首頁)。每個轉導頁在 nginx 設 `$bg_style`,沒設就用預設的 `gate.html`:
+
+```nginx
+server {
+    server_name go.example.com;
+    set $bg_target_url https://www.example.com/;
+    set $bg_style      ai;          # 用 sidecar/html/gate-ai.html + gate-assets/gate-ai.css
+    include /etc/nginx/snippets/bot-gate.conf;
+}
+```
+
+| 項目 | 說明 |
+| ---- | ---- |
+| 現有的風格 | 沒設 = `gate.html` + `gate.css`(原始版,跟著系統淺色 / 深色);`ai` = `gate-ai.html` + `gate-ai.css`(米白咖啡色);`oh` = `gate-oh.html` + `gate-oh.css`(黑底橘色) |
+| 新增風格 | 複製 `gate.html` 成 `gate-<名稱>.html`、`gate.css` 成 `gate-assets/gate-<名稱>.css`,html 裡的 css 網址改成 `gate-<名稱>.css`;名稱只能小寫英數字。頁面文字、結構(id)要跟 `gate.html` 一樣,`gate.js` 共用 |
+| 名稱打錯 / 檔案不在 | 轉導頁照常運作、改用 `gate.html`,判斷紀錄有 `的風格 … 找不到` |
+| 改完怎麼生效 | 改 nginx:`sudo nginx -t && sudo systemctl reload nginx`;新增或改了頁面檔案:複製到 `/opt/bot-gate/` 後 `sudo systemctl reload bot-gate`。用 `deploy.sh` 的話設 `GATE_STYLE=名稱` 重跑 |
+
 ### 轉到首頁的網址長什麼樣子
 
 首頁網址 + 參數,順序是:`link` → 轉導頁連結上原本的參數 → `judge`(假量時)。轉導頁本身的路徑(例如 `/index.html`)不會帶過去。
@@ -325,6 +345,7 @@ docker compose up -d --build      # 開起來
 | ----------------------------------------------------- | ---------------------------------------------------------------- |
 | `sidecar/`                                            | 部署到主機的判斷程式(整個資料夾放到 `/opt/bot-gate/`)            |
 | `sidecar/html/gate.html` | 轉頁頁面;頁面上方顯示的名稱(預設「連線確認」)在這裡改。首頁網址不在這裡,設在 nginx(第 2 節) |
+| `sidecar/html/gate-ai.html`、`gate-oh.html`(+ `gate-assets/` 同名的 css) | 其他風格的轉頁頁面(nginx 設 `$bg_style ai` / `oh` 的轉導頁用),見「轉頁畫面風格」 |
 | `sidecar/html/gate-assets/gate.js`、`gate.css`        | 轉頁頁面的程式和樣式:環境檢查、運算、滑塊、3 秒保底、假量 cookie |
 | `sidecar/lua/bot_guard/config.lua`                    | 金鑰(`secret`)、所有門檻、秒數、參數名稱                         |
 | `sidecar/lua/bot_guard/score.lua`                     | 評分規則、滑塊軌跡判斷                                           |

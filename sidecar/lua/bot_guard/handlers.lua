@@ -6,7 +6,9 @@ local util         = require "bot_guard.util"
 local score        = require "bot_guard.score"
 
 local _M = {}
-local TEMPLATE
+local PREFIX
+-- 轉頁頁面(風格名稱 → 已換好版本號的 HTML);"" = 預設的 gate.html。false = 找不到,不再重讀
+local TEMPLATES = {}
 
 -- 首頁網址的格式:http(s):// 開頭,可以有路徑,不能有參數或 #
 -- (參數由轉導頁接上去;nginx 的保底轉址也是直接接 ?參數)。只有網域時補一個 /,統一成 https://網域/?參數。
@@ -28,19 +30,55 @@ function _M.init(prefix)
         error("bot_guard: config.lua 的 secret(金鑰)要設成 16 個字以上的隨機文字")
     end
 
-    local f = assert(io.open(prefix .. "html/gate.html", "r"))
-    TEMPLATE = f:read("*a")
-    f:close()
+    PREFIX = prefix
+    TEMPLATES = {}
+    -- 預設頁面啟動時就讀:檔案壞了直接啟動失敗,不要等到有人開轉導頁才發現
+    TEMPLATES[""] = assert(_M.load_template(""), "bot_guard: 讀不到 html/gate.html 或 html/gate-assets/gate.css")
+end
 
-    -- gate.js / gate.css 會被瀏覽器和 Cloudflare 快取 1 小時。更新程式後如果拿到「新的頁面 + 舊的 JS」,
-    -- 頁面資料格式對不上就會壞掉,所以網址後面加上依檔案內容算的版本號:檔案一改網址就變,不用手動清快取
-    local ver = ""
-    for _, name in ipairs({ "gate.js", "gate.css" }) do
-        local a = assert(io.open(prefix .. "html/gate-assets/" .. name, "rb"))
-        ver = ver .. a:read("*a")
-        a:close()
+local function read_file(path)
+    local f = io.open(path, "rb")
+    if not f then return nil end
+    local s = f:read("*a")
+    f:close()
+    return s
+end
+
+-- 讀一個風格的轉頁頁面:"" = gate.html + gate.css,其他名稱 = gate-<名稱>.html + gate-<名稱>.css
+-- (css 由 html 自己引用,這裡只拿來算版本號)。讀不到回傳 nil
+-- 版本號:gate.js / css 會被瀏覽器和 CDN 快取 1 小時。更新程式後如果拿到「新的頁面 + 舊的 JS」,
+-- 頁面資料格式對不上就會壞掉,所以網址後面加上依檔案內容算的版本號:檔案一改網址就變,不用手動清快取
+function _M.load_template(name)
+    local base = PREFIX .. "html/" .. (name == "" and "gate" or ("gate-" .. name))
+    local html = read_file(base .. ".html")
+    local js   = read_file(PREFIX .. "html/gate-assets/gate.js")
+    local css  = read_file(PREFIX .. "html/gate-assets/" .. (name == "" and "gate" or ("gate-" .. name)) .. ".css")
+    if not (html and js and css) then return nil end
+    return (html:gsub("__BG_VER__", ngx.md5(js .. css):sub(1, 10)))
+end
+
+-- 這次請求要用的頁面:轉導頁網域在 nginx 設的 $bg_style,用 X-BG-Style 標頭帶過來(跟 X-BG-Target 一樣,
+-- 訪客自己帶的會被 nginx 蓋掉)。讓同一台的多個轉導頁網域各用各的風格。
+-- 1. 沒設 → gate.html
+-- 2. 名稱只接受小寫英數字(會拼成檔名,不能有 / 或 ..)
+-- 3. 第一次用到才讀檔,之後每個 worker 自己記著(改了檔案要 reload 才會重讀)
+-- 4. 名稱不對或檔案不在 → 寫 error log(檔案不在的話每個 worker 只寫第一次)、改用 gate.html,
+--    訪客照樣能轉頁(deploy.sh 部署前已檢查過檔案,這裡只防手動改錯)
+local function template()
+    local name = ngx.var.http_x_bg_style or ""
+    if name == "" then return TEMPLATES[""] end
+    local t = TEMPLATES[name]
+    if t == nil then
+        local valid = #name <= 32 and name:match("^[a-z0-9]+$")
+        t = valid and _M.load_template(name) or false
+        -- 只記合法的名稱:名稱亂掉時每次都寫 log(設定錯了要看得到),也不會一直記新名字占記憶體
+        if valid then TEMPLATES[name] = t end
+        if not t then
+            ngx.log(ngx.ERR, "bot_guard: 轉導頁 ", ngx.var.http_host or "-", " 的風格 ", name,
+                    " 找不到 html/gate-", name, ".html 或 gate-assets/gate-", name, ".css(nginx 的 $bg_style),改用 gate.html")
+        end
     end
-    TEMPLATE = TEMPLATE:gsub("__BG_VER__", ngx.md5(ver):sub(1, 10))
+    return t or TEMPLATES[""]
 end
 
 ---------------------------------------------------------------------------
@@ -303,7 +341,7 @@ function _M.gate()
     end
 
     local json = (cjson.encode(data):gsub("<", "\\u003c"))
-    local html = TEMPLATE:gsub("__BG_DATA__", function() return json end)
+    local html = template():gsub("__BG_DATA__", function() return json end)
 
     ngx.header.content_type = "text/html; charset=utf-8"
     ngx.print(html)

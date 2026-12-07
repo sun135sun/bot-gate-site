@@ -1,0 +1,137 @@
+/* 跟轉導後的首頁(AI 研究所)同一套風格:米白底 + 珍珠圓點、奶油色圓角卡片、咖啡色襯線標題、深咖啡膠囊按鈕。
+   首頁只有淺色版,所以這裡固定淺色,不跟系統的淺色 / 深色模式切換。
+   轉導頁網域在 nginx 設 $bg_style ai 時用這版(gate-ai.html 引用);沒設用 gate.html + gate.css(原始版) */
+:root {
+  color-scheme: light;
+  --bg: #f3ece2;
+  --bg-hi: #f9f5ef;
+  --card: #fbf8f3;
+  --ink: #4a3628;
+  --text: #5c4838;
+  /* 在卡片底色上對比約 4.9:1,再淡就不容易讀 */
+  --muted: #7a6553;
+  --line: #e4d7c6;
+  --accent: #6b4a36;
+  --accent-hi: #8a6a52;
+  --accent-lo: #4f3526;
+  --accent-soft: #ede3d6;
+  --btn: linear-gradient(180deg, var(--accent-hi), var(--accent) 55%, var(--accent-lo));
+  --warn: #a8743d;
+  --err: #a5462e;
+  --radius: 28px;
+  --serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "Noto Serif TC", "Songti TC", "SimSun", serif;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0; display: grid; place-items: center; padding: 16px; overflow-x: hidden;
+  background:
+    radial-gradient(ellipse 70% 50% at 15% 0%, var(--bg-hi), transparent 70%),
+    radial-gradient(ellipse 60% 50% at 100% 100%, #ece2d5, transparent 70%)
+    var(--bg);
+  color: var(--text);
+  font: 16px/1.6 "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+}
+
+/* 背景的珍珠圓點(首頁頁首那些),純裝飾;放在卡片後面、不擋點擊 */
+.pearls { position: fixed; inset: 0; pointer-events: none; z-index: 0; }
+.pearls i {
+  position: absolute; width: var(--s, 22px); height: var(--s, 22px); border-radius: 50%;
+  background: radial-gradient(circle at 34% 30%, #fffdf9 0, #efe6da 38%, #d9cab7 82%, #cbb9a3 100%);
+  box-shadow: 0 2px 6px rgba(120, 90, 60, .18);
+  opacity: .85; animation: float 9s ease-in-out infinite;
+}
+.pearls i:nth-child(1) { --s: 26px; left: 6%;  top: 9%; }
+.pearls i:nth-child(2) { --s: 18px; left: 38%; top: 3%;  animation-delay: -2s; }
+.pearls i:nth-child(3) { --s: 34px; left: 31%; top: 19%; animation-delay: -5s; }
+.pearls i:nth-child(4) { --s: 16px; left: 74%; top: 17%; animation-delay: -1s; }
+.pearls i:nth-child(5) { --s: 40px; left: 57%; top: 22%; animation-delay: -6s; }
+.pearls i:nth-child(6) { --s: 14px; left: 92%; top: 12%; animation-delay: -3s; }
+.pearls i:nth-child(7) { --s: 22px; left: 84%; top: 62%; animation-delay: -4s; }
+.pearls i:nth-child(8) { --s: 30px; left: 9%;  top: 78%; animation-delay: -7s; }
+@keyframes float { 50% { transform: translateY(-8px); } }
+
+.card {
+  position: relative; z-index: 1;
+  width: min(440px, 100%); background: var(--card); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 30px 30px 32px; text-align: center;
+  box-shadow: 0 1px 0 #fffdf9 inset, 0 24px 50px -30px rgba(90, 60, 35, .35);
+}
+/* 首頁區塊標題:咖啡色圓點 + 襯線字 + 下方細線 */
+.brand {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  padding-bottom: 16px; margin-bottom: 4px; border-bottom: 1px solid var(--line);
+  font-family: var(--serif); font-weight: 700; color: var(--ink); font-size: 20px; letter-spacing: .14em;
+}
+.logo {
+  width: 14px; height: 14px; border-radius: 50%; flex: none;
+  background: radial-gradient(circle at 35% 30%, #b8987c, var(--accent) 55%, var(--accent-lo));
+  box-shadow: 0 1px 2px rgba(60, 40, 25, .35);
+}
+h1 { font-family: var(--serif); font-size: 20px; margin: 6px 0 6px; letter-spacing: .04em; color: var(--ink); }
+.desc { margin: 0; color: var(--muted); font-size: 15px; }
+
+.status { width: 56px; height: 56px; margin: 24px auto 14px; position: relative; }
+.status svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transition: opacity .25s; }
+.ring { stroke: var(--accent); stroke-dasharray: 90 40; animation: spin 1s linear infinite; }
+.check { stroke: var(--accent); stroke-dasharray: 40; stroke-dashoffset: 40; }
+.shield { stroke: var(--warn); }
+[data-state="checking"] .ring { opacity: 1; }
+[data-state="ok"] .check { opacity: 1; animation: draw .45s ease-out forwards; }
+[data-state="challenge"] .shield,
+[data-state="blocked"] .shield { opacity: 1; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+
+.go { margin-top: 22px; }
+.bar { height: 6px; border-radius: 6px; background: var(--accent-soft); overflow: hidden; }
+.bar span { display: block; height: 100%; width: 0; border-radius: 6px; background: var(--btn); }
+/* 首頁右上角「English」那種深咖啡膠囊按鈕 */
+.btn {
+  display: block; margin-top: 20px; padding: 13px 24px; border-radius: 999px;
+  background: var(--btn); color: #fffaf3; text-decoration: none; font-weight: 600; font-size: 16px;
+  letter-spacing: .06em; box-shadow: 0 6px 14px -6px rgba(79, 53, 38, .55);
+  transition: filter .15s, transform .15s;
+}
+.btn:hover { filter: brightness(1.1); }
+.btn:active { transform: translateY(1px); }
+.btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+.slider { margin-top: 22px; }
+.hint { margin: 0 0 14px; font-size: 14px; color: var(--muted); }
+.track {
+  --knob: 48px;
+  position: relative; height: 52px; border-radius: 999px; background: #f4ede3;
+  border: 1px solid var(--line); box-shadow: 0 1px 3px rgba(90, 60, 35, .08) inset;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+/* 目標框跟把手同大小的圓,top / bottom 對齊把手(track 內高 50、把手 48、上下各留 1) */
+.target {
+  position: absolute; top: 1px; bottom: 1px; width: var(--knob); border-radius: 50%;
+  border: 2px dashed var(--accent-hi); background: rgba(237, 227, 214, .7);
+}
+.fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 999px 0 0 999px; background: var(--accent-soft); }
+.knob {
+  position: absolute; left: 0; top: 1px; width: var(--knob); height: 48px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, var(--accent-hi), var(--accent) 55%, var(--accent-lo));
+  display: grid; place-items: center;
+  box-shadow: 0 4px 10px -3px rgba(79, 53, 38, .55); cursor: grab;
+}
+.knob:active { cursor: grabbing; }
+.knob svg { width: 22px; height: 22px; fill: none; stroke: #fffaf3; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.track.busy { opacity: .6; pointer-events: none; }
+.track.shake { animation: shake .35s; }
+@keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+.msg { min-height: 1.6em; margin: 10px 0 0; font-size: 14px; color: var(--err); }
+.err { margin: 18px 0 0; color: var(--err); font-size: 14px; }
+
+@media (max-width: 420px) {
+  .card { padding: 26px 22px 28px; border-radius: 22px; }
+  .brand { font-size: 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ring { animation-duration: 3s; }
+  .pearls i { animation: none; }
+  .track.shake { animation: none; }
+  .btn { transition: none; }
+}

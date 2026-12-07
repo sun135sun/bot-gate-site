@@ -63,6 +63,7 @@
 ```
 /opt/bot-gate/                            ← 專案的 sidecar/ 整個複製過來
 ├─ html/gate.html                         ← 轉頁頁面(頁面名稱可改)
+├─ html/gate-ai.html、gate-oh.html        ← 其他風格的轉頁頁面(轉導頁 server 設 $bg_style ai / oh 時用)
 ├─ lua/bot_guard/config.lua               ← 金鑰(secret)、門檻、秒數等設定
 ├─ conf/nginx.conf                        ← 判斷程式自己的 nginx 設定
 ├─ logs/error.log                         ← 判斷紀錄(log),要設定輪替(第 6 節)
@@ -225,6 +226,8 @@ HTTPS 照你們原本的方式設定就好(certbot、買的憑證、CDN 都可�
        # set $bg_preview_title "活動名稱";
        # set $bg_preview_desc  "活動說明";
        # set $bg_preview_image https://www.example.com/og.jpg;
+       # (選用)轉頁畫面風格:ai = html/gate-ai.html、oh = html/gate-oh.html;沒設用 gate.html(見 README「轉頁畫面風格」)
+       # set $bg_style ai;
        include /etc/nginx/snippets/cdn-realip.conf;    # 前面有 CDN 才加這行(第 4 點);沒有 CDN 就刪掉
        include /etc/nginx/snippets/bot-gate.conf;
    }
@@ -387,10 +390,11 @@ python tests/test_smoke.py https://go.example.com
 | 要做的事 | 怎麼做 |
 |---|---|
 | 換首頁網址 | 改轉導頁 server 的 `$bg_target_url` → `sudo nginx -t && sudo systemctl reload nginx`(判斷程式不用動) |
+| 換轉頁畫面風格 | 改轉導頁 server 的 `$bg_style`(沒設 = `gate.html`)→ `sudo nginx -t && sudo systemctl reload nginx` |
 | 換連結預覽卡片 | 改轉導頁 server 的 `$bg_preview_title` / `$bg_preview_desc` / `$bg_preview_image` → `sudo nginx -t && sudo systemctl reload nginx`。各平台會快取卡片,已經貼過的連結不一定馬上更新(FB 可用「分享偵錯工具」重新抓) |
 | 再加一個轉導頁網域 | DNS 指到主機 → 照步驟 3.5 第 2 點再加一個 server(自己的 `server_name`、憑證、`set $bg_target_url`),同樣 `include` `cdn-realip.conf`(有 CDN 時)和 `bot-gate.conf` → `sudo nginx -t && sudo systemctl reload nginx`;CDN 照第 4 點設定。判斷程式不用動 |
 | 調門檻、秒數 | 改 `/opt/bot-gate/lua/bot_guard/config.lua`(設定說明見 README「常用設定」)→ `sudo systemctl reload bot-gate` |
-| 更新程式 | 專案裡改好 → `sudo cp -r sidecar/. /opt/bot-gate/` → `sudo systemctl reload bot-gate`(reload 不中斷服務,頻率計數會保留);`gate.js`、`gate.css` 改過的話,頁面引用的網址會自動換版本號,不用清 CDN 快取 |
+| 更新程式 | 專案裡改好 → `sudo cp -r sidecar/. /opt/bot-gate/` → `sudo systemctl reload bot-gate`(reload 不中斷服務,頻率計數會保留);`nginx/bot-gate.conf` 改過的話,`bot-gate-upstream.conf` 也要一起更新(新的 `$bg_*` 變數的預設值在那裡,不然 `nginx -t` 會說 unknown variable);`gate.js`、`gate.css` 改過的話,頁面引用的網址會自動換版本號,不用清 CDN 快取 |
 | 換金鑰 | 建議每 3 個月一次,或程式碼給了外部的人、人員交接時:`openssl rand -hex 32` 產生新的 64 碼 → 改專案裡 `config.lua` 的 `secret` → 複製到 `/opt/bot-gate/lua/bot_guard/config.lua` → `sudo systemctl reload bot-gate`(不用 restart)。換的那一刻正在轉頁中的人會被要求重新整理一次。可以在行事曆設提醒 |
 | 看誤擋 | `grep bot_guard /opt/bot-gate/logs/error.log`,看 `reasons=`(怎麼看見 README「看 log」);另外看首頁收到 `judge=f` 的比例,偏高時把 `fallback_seconds` 拉長到 5–6 |
 

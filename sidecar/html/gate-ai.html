@@ -4,13 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>正在前往首頁…</title>
-<link rel="stylesheet" href="/gate-assets/gate.css?v=__BG_VER__">
+<meta name="theme-color" content="#f3ece2">
+<title>正在前往首页…</title>
+<link rel="stylesheet" href="/gate-assets/gate-ai.css?v=__BG_VER__">
 </head>
 <body>
+<div class="pearls" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 <main class="card" id="card" data-state="checking">
   <!-- 頁面上方的名稱,訪客看得到,可以改成你們的網站名稱 -->
-  <div class="brand"><span class="logo" aria-hidden="true"></span>連線確認</div>
+  <div class="brand"><span class="logo" aria-hidden="true"></span>连线确认</div>
 
   <div class="status" aria-hidden="true">
     <svg class="ring" viewBox="0 0 48 48"><circle cx="24" cy="24" r="20"/></svg>
@@ -18,22 +20,22 @@
     <svg class="shield" viewBox="0 0 48 48"><path d="M24 6l14 5v11c0 9-6 16-14 20-8-4-14-11-14-20V11z"/></svg>
   </div>
 
-  <h1 id="title">正在確認連線…</h1>
-  <p id="desc" class="desc">只需要一兩秒,完成後會自動帶你前往首頁。</p>
+  <h1 id="title">如果长时间没有跳转，请检查网络连接</h1>
+  <p id="desc" class="desc">正在为你跳转最新可用的访问域名，请稍候.....</p>
 
   <!-- 正常流量:自動轉頁 + 立即前往 -->
   <div id="go" class="go" hidden>
     <div class="bar"><span id="barFill"></span></div>
-    <a id="goNow" class="btn">立即前往首頁</a>
+    <a id="goNow" class="btn">无需等待，点击进入。</a>
   </div>
 
   <!-- 可疑流量:只顯示滑動驗證 -->
   <section id="slider" class="slider" hidden>
-    <p class="hint">請將左側滑塊拖到虛線框的位置</p>
+    <p class="hint">这是我们的先导夜您可以通过下方滑动验证进入最新网址</p>
     <div class="track" id="track">
       <div class="target" id="target"></div>
       <div class="fill" id="fill"></div>
-      <div class="knob" id="knob" role="slider" aria-label="滑動驗證" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div class="knob" id="knob" role="slider" aria-label="滑动验证" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
         <svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
       </div>
     </div>
@@ -42,7 +44,7 @@
 
   <p id="err" class="err" hidden></p>
 
-  <noscript><p class="err">此頁需要啟用 JavaScript 才能前往首頁。</p></noscript>
+  <noscript><p class="err">此页需要启用 JavaScript 才能前往首页。</p></noscript>
 </main>
 
 <script type="application/json" id="bg-data">__BG_DATA__</script>

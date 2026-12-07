@@ -65,7 +65,16 @@
 #   - 空白(預設)= 跟以前一樣,整個網域每個路徑都是轉導頁
 #   - 每個轉導頁網域各自設定;萬用網域設了的話,底下每個子網域都只有這些路徑是轉導頁
 #
-# 換首頁網址 / 換 CDN / 改 GATE_PATHS:改設定後重跑一次。
+# 轉頁畫面風格(同一台的多個轉導頁網域各用各的):GATE_STYLE 填風格名稱:
+#   sudo sh deploy.sh GATE_DOMAIN=go.example.com TARGET_URL=https://www.example.com/ GATE_STYLE=ai
+#   - 空白(預設)= sidecar/html/gate.html + gate-assets/gate.css(原始版)
+#   - ai = sidecar/html/gate-ai.html + gate-assets/gate-ai.css(米白咖啡色),oh = gate-oh.html + gate-oh.css(黑底橘色)
+#   - 要新增風格就照這個檔名多放一組(名稱只能小寫英數字)
+#   - 每個轉導頁網域各自設定,寫進該網域的 /etc/nginx/conf.d/bot-gate-<網域>.conf($bg_style)
+#   - 判斷程式是共用的,重跑 deploy.sh 會更新所有網域用的頁面檔案;之前用舊版 deploy.sh 部署、
+#     設定檔裡沒有 $bg_style 的網域會用 gate.html,要換風格就用那個網域的設定加 GATE_STYLE 重跑一次
+#
+# 換首頁網址 / 換 CDN / 改 GATE_PATHS / 改 GATE_STYLE:改設定後重跑一次。
 # 預覽卡片標題等選用設定:直接改 /etc/nginx/conf.d/bot-gate-<網域>.conf 裡的 $bg_preview_*,
 #   但重跑 deploy.sh 會覆寫這個檔案,改了的話之後重跑前要先抄下來。
 #
@@ -82,6 +91,8 @@ TARGET_URL="https://github.com/" # 判斷完要轉去的首頁:http(s):// 開頭
 HTTP_PORT=80                          # nginx 對外的 HTTP port(CDN 回源連這個 port)
 # 只讓這些路徑當轉導頁,其他路徑回 403(空白分隔,例:"/ccc" 或 "/ccc /ddd");空白 = 整個網域都是轉導頁
 GATE_PATHS="/ccc"                         # 也可以寫在網域後面:GATE_DOMAIN="*.example.com/ccc"
+# 轉頁畫面風格:空白 = gate.html(原始版);ai、oh = gate-ai.html、gate-oh.html(sidecar/html/gate-<名稱>.html + gate-assets/gate-<名稱>.css)
+GATE_STYLE=""
 
 # 轉導頁前面有 CDN 時填訪客 IP 的標頭,沒有 CDN 留空白(沒有 CDN 時千萬不要亂填,不然訪客可以自己帶標頭假造 IP):
 #   Cloudflare: CF-Connecting-IP   Akamai: True-Client-IP   CloudFront、Fastly、其他: X-Forwarded-For
@@ -109,7 +120,7 @@ ROTATE_SECRET=0
 FORCE=0
 for arg in "$@"; do
     case "$arg" in
-        GATE_DOMAIN=*|TARGET_URL=*|HTTP_PORT=*|GATE_PATHS=*|CDN_IP_HEADER=*|COUNTRY_HEADER=*|STRIP_VIA=*|SIDECAR_PORT=*|ROTATE_SECRET=*|FORCE=*)
+        GATE_DOMAIN=*|TARGET_URL=*|HTTP_PORT=*|GATE_PATHS=*|GATE_STYLE=*|CDN_IP_HEADER=*|COUNTRY_HEADER=*|STRIP_VIA=*|SIDECAR_PORT=*|ROTATE_SECRET=*|FORCE=*)
             printf -v "${arg%%=*}" '%s' "${arg#*=}" ;;
         -h|--help) sed -n '2,/^# -* 要改的設定 -*$/p' "$0" | sed '$d'; exit 0 ;;
         *) die "看不懂的參數:$arg(格式是 名稱=值,可用的名稱見檔案開頭的設定)" ;;
@@ -194,6 +205,13 @@ if [ ${#gate_paths[@]} -gt 0 ]; then
     GATE_PATHS="${gate_paths[*]}"                  # 多餘的空白拿掉,顯示用
     CHECK_PATH=${gate_paths[0]}
 fi
+# GATE_STYLE 會拼成檔名、寫進 nginx 設定,只接受小寫英數字;兩個檔案都要在(判斷程式找不到會改用 gate.html,這裡先擋)
+if [ -n "$GATE_STYLE" ]; then
+    styles=$(cd "$SRC/sidecar/html" && ls gate-*.html 2>/dev/null | sed 's/^gate-//; s/\.html$//' | tr '\n' ' ' || true)
+    [[ "$GATE_STYLE" =~ ^[a-z0-9]{1,32}$ ]] || die "GATE_STYLE 只能是小寫英數字:$GATE_STYLE(可用的風格:${styles:-沒有})"
+    [ -f "$SRC/sidecar/html/gate-$GATE_STYLE.html" ] && [ -f "$SRC/sidecar/html/gate-assets/gate-$GATE_STYLE.css" ] \
+        || die "找不到風格 $GATE_STYLE:要有 sidecar/html/gate-$GATE_STYLE.html 和 sidecar/html/gate-assets/gate-$GATE_STYLE.css(可用的風格:${styles:-沒有},空白 = gate.html)"
+fi
 for p in HTTP_PORT SIDECAR_PORT; do
     [[ "${!p}" =~ ^[0-9]+$ ]] && [ "${!p}" -ge 1 ] && [ "${!p}" -le 65535 ] || die "$p 不是正確的 port:${!p}"
 done
@@ -247,7 +265,17 @@ fi
 if ss -Hltn "sport = :$SIDECAR_PORT" 2>/dev/null | grep -q . && ! systemctl is-active -q bot-gate 2>/dev/null; then
     die "127.0.0.1:$SIDECAR_PORT 已經被其他程式使用,換一個 SIDECAR_PORT"
 fi
-ok "轉導頁 $GATE_DOMAIN${GATE_PATHS:+(只有 $GATE_PATHS,其他路徑 403)} → 首頁 $TARGET_URL(HTTP port $HTTP_PORT,CDN 標頭=${CDN_IP_HEADER:-沒有 CDN})"
+ok "轉導頁 $GATE_DOMAIN${GATE_PATHS:+(只有 $GATE_PATHS,其他路徑 403)} → 首頁 $TARGET_URL(HTTP port $HTTP_PORT,CDN 標頭=${CDN_IP_HEADER:-沒有 CDN},風格=${GATE_STYLE:-預設 gate.html})"
+# 判斷程式共用,這次會更新所有網域用的頁面檔案:列出其他網域各用哪個風格,舊版 deploy.sh 部署的(沒有 $bg_style)會用 gate.html
+for f in $others; do
+    st=$(sed -n 's/^[[:space:]]*set \$bg_style \([a-z0-9]*\);.*/\1/p' "$f" | head -1)
+    d=$(sed -n 's/^[[:space:]]*server_name \([^;]*\);.*/\1/p' "$f" | head -1)
+    if [ -n "$st" ]; then
+        ok "這台的其他轉導頁 ${d:-$f}:風格=$st"
+    else
+        warn "這台的其他轉導頁 ${d:-$f}:設定檔裡沒有 \$bg_style,轉頁畫面會用預設的 gate.html;要用別的風格就用那個網域的設定加 GATE_STYLE 重跑"
+    fi
+done
 
 # =============================================================================
 say "1. 安裝 nginx、OpenResty"
@@ -422,6 +450,11 @@ gate_body() {
     # set \$bg_preview_desc  "活動說明";
     # set \$bg_preview_image https://www.example.com/og.jpg;
 EOF
+    if [ -n "$GATE_STYLE" ]; then
+        echo "    set \$bg_style $GATE_STYLE;     # 轉頁畫面用 gate-$GATE_STYLE.html(deploy.sh 的 GATE_STYLE)"
+    else
+        echo "    # 轉頁畫面用預設的 gate.html(deploy.sh 的 GATE_STYLE 空白);換風格用 GATE_STYLE 重跑"
+    fi
     [ -z "$CDN_IP_HEADER" ] || echo "    include /etc/nginx/snippets/cdn-realip.conf;    # 前面有 CDN:訪客 IP 從 $CDN_IP_HEADER 拿"
     echo "    include /etc/nginx/snippets/bot-gate.conf;"
 }
@@ -492,18 +525,24 @@ fails=0
 # 判斷程式會在只有網域的首頁網址後面補 /(https://www.a.com → https://www.a.com/),比對前照樣補
 target_norm=$TARGET_URL; [[ "$TARGET_URL" =~ ^https?://[^/]+/ ]] || target_norm="$TARGET_URL/"
 target_json=${target_norm//\//\\/}      # 頁面裡的 JSON 會把 / 寫成 \/
+css="gate${GATE_STYLE:+-$GATE_STYLE}.css"     # 這個網域的轉頁頁面引用的 css
 # systemctl reload nginx 回來時新設定不一定已經生效(新的 worker 還在起來),最多等 10 秒。
-# 要等到頁面裡出現首頁網址才算生效:只看 200 不準,舊設定或判斷程式連不上時的保底頁也是 200
+# 要等到頁面裡的首頁網址和風格都對了才算生效:只看 200 不準,舊設定或判斷程式連不上時的保底頁也是 200;
+# 只看首頁網址也不準,重跑同一個網域時舊設定的首頁網址一樣,會檢查到舊設定(例如還沒換風格)
 for _ in $(seq 1 20); do
     resp=$(probe -w '\n%{http_code}' -A "$UA" -H 'Accept-Language: zh-TW' -H 'Accept: text/html' "$base$CHECK_PATH?from=deploy-check" || true)
     code=${resp##*$'\n'}; body=${resp%$'\n'*}
-    case "$body" in *"\"jf\":\"$target_json?"*) break ;; esac
+    case "$body" in *"\"jf\":\"$target_json?"*"/gate-assets/$css?"*|*"/gate-assets/$css?"*"\"jf\":\"$target_json?"*) break ;; esac
     sleep 0.5
 done
 [ "$code" = 200 ] && ok "轉導頁打得開($code)" || { warn "轉導頁回 $code(預期 200)"; fails=1; }
 case "$body" in
     *"\"jf\":\"$target_json?"*) ok "判斷完會轉到 $TARGET_URL" ;;
     *) warn "頁面裡找不到首頁網址 $TARGET_URL(nginx 是不是有別的設定也用了這個網域?)"; fails=1 ;;
+esac
+case "$body" in
+    *"/gate-assets/$css?"*) ok "轉頁畫面風格:${GATE_STYLE:-預設}($css)" ;;
+    *) warn "轉頁畫面沒有用 $css(sudo tail $APP/logs/error.log 看有沒有「找不到」風格的訊息)"; fails=1 ;;
 esac
 code=$(probe -o /dev/null -w '%{http_code}' -A "GPTBot/1.2" "$base$CHECK_PATH?from=deploy-check" || true)
 [ "$code" = 403 ] && ok "AI 爬蟲會被擋(403)" || { warn "AI 爬蟲回 $code(預期 403)"; fails=1; }

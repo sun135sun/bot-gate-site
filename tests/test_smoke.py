@@ -2,6 +2,7 @@
 python tests/test_smoke.py http://127.0.0.1:8080
 環境變數 GATE_TARGET:這個轉導頁在 nginx 設的首頁($bg_target_url),預設 http://localhost:8090/。
 環境變數 SECOND_GATE="第二個轉導頁網址 它的首頁"(選用):多測「不同轉導頁轉到不同首頁」。
+環境變數 SECOND_STYLE="第二個轉導頁的風格名稱"(選用,要跟 SECOND_GATE 一起設):多測「不同轉導頁用不同轉頁畫面」。
 環境變數 MISSING_GATE="沒設首頁的轉導頁網址"(選用):多測「沒設首頁 → 421 錯誤」。
 有任何一項失敗就回傳 exit code 1。
 
@@ -106,6 +107,20 @@ def _():
     assert q == {"from": "Qaws1", "x": "1", "link": BASE + "/index.html?from=Qaws1&x=1", "judge": "f"}, q
 
 
+def css_of(body):
+    """轉頁 HTML 引用的 css 檔名(gate.css / gate-<風格>.css)"""
+    m = re.search(r'href="/gate-assets/(gate[a-z0-9-]*\.css)\?v=[0-9a-f]{10}"', body)
+    assert m, "轉頁 HTML 裡找不到 css(或版本號沒換掉)"
+    return m.group(1)
+
+
+@case("沒設風格的轉導頁用預設的 gate.html;訪客自己帶 X-BG-Style 沒用")
+def _():
+    _, _, body = get("/?from=ST", dict(BROWSER_HEADERS, **{"X-BG-Style": "oh"}))
+    assert css_of(body) == "gate.css", css_of(body)
+    gate_data(body)
+
+
 @case("訪客自己帶 X-BG-Target 偽造首頁 → 沒用,還是 nginx 設的首頁")
 def _():
     _, _, body = get("/?from=SP", dict(BROWSER_HEADERS, **{"X-BG-Target": "https://evil.com/"}))
@@ -124,6 +139,19 @@ if len(SECOND) == 2:
         target, q = split_url(d["jf"])
         assert target == target2, d["jf"]
         assert q == {"from": "G2", "link": base2 + "/index.html?from=G2", "judge": "f"}, q
+
+    STYLE2 = os.environ.get("SECOND_STYLE")
+    if STYLE2:
+        @case("第二個轉導頁用它在 nginx 設的轉頁風格($bg_style),css 也拿得到")
+        def _():
+            base2 = SECOND[0]
+            req = urllib.request.Request(base2 + "/?from=G2S", headers=BROWSER_HEADERS)
+            with OPENER.open(req, timeout=10) as r:
+                body = r.read().decode("utf-8")
+            assert css_of(body) == f"gate-{STYLE2}.css", css_of(body)
+            gate_data(body)  # 頁面資料照樣塞進去
+            with OPENER.open(urllib.request.Request(base2 + f"/gate-assets/gate-{STYLE2}.css"), timeout=10) as r:
+                assert r.status == 200 and "text/css" in r.headers["Content-Type"], r.headers["Content-Type"]
 
 
 MISSING = os.environ.get("MISSING_GATE")

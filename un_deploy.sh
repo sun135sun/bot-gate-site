@@ -10,7 +10,7 @@
 #     sudo sh un_deploy.sh GATE_DOMAIN=go.example.com        # 移除這個轉導頁網域
 #     sudo sh un_deploy.sh 'GATE_DOMAIN=*.example.com'       # 移除萬用網域(要加單引號)
 #     sudo sh un_deploy.sh ALL=1                             # 移除這台所有轉導頁網域和判斷程式
-#   移除只看 GATE_DOMAIN,其他設定(TARGET_URL、GATE_PATHS、CDN_IP_HEADER…)照樣接受,但不會用到
+#   移除只看 GATE_DOMAIN,其他設定(TARGET_URL、GATE_PATHS、GATE_STYLE、CDN_IP_HEADER…)照樣接受,但不會用到
 #   (GATE_PATHS 寫在網域的設定檔裡,移除網域就一起移除;只想拿掉路徑限制,改 GATE_PATHS 後重跑 deploy.sh)。
 #   執行前會列出要移除的東西並要你輸入 yes;不想被問(例如寫在自動化流程裡)加 YES=1。
 #
@@ -41,6 +41,8 @@ TARGET_URL="https://github.com/" # 判斷完要轉去的首頁:http(s):// 開頭
 HTTP_PORT=80                          # nginx 對外的 HTTP port(CDN 回源連這個 port)
 # 只讓這些路徑當轉導頁,其他路徑回 403(空白分隔,例:"/ccc" 或 "/ccc /ddd");空白 = 整個網域都是轉導頁
 GATE_PATHS="/ccc"
+# 轉頁畫面風格(移除用不到,跟 deploy.sh 一樣放著方便直接貼設定)
+GATE_STYLE=""
 
 # 轉導頁前面有 CDN 時填訪客 IP 的標頭,沒有 CDN 留空白(沒有 CDN 時千萬不要亂填,不然訪客可以自己帶標頭假造 IP):
 #   Cloudflare: CF-Connecting-IP   Akamai: True-Client-IP   CloudFront、Fastly、其他: X-Forwarded-For
@@ -68,7 +70,7 @@ ALL=0
 YES=0
 for arg in "$@"; do
     case "$arg" in
-        GATE_DOMAIN=*|TARGET_URL=*|HTTP_PORT=*|GATE_PATHS=*|CDN_IP_HEADER=*|COUNTRY_HEADER=*|STRIP_VIA=*|SIDECAR_PORT=*|\
+        GATE_DOMAIN=*|TARGET_URL=*|HTTP_PORT=*|GATE_PATHS=*|GATE_STYLE=*|CDN_IP_HEADER=*|COUNTRY_HEADER=*|STRIP_VIA=*|SIDECAR_PORT=*|\
         ROTATE_SECRET=*|FORCE=*|ALL=*|YES=*)
             printf -v "${arg%%=*}" '%s' "${arg#*=}" ;;
         -h|--help) sed -n '2,/^# -* 要改的設定 -*$/p' "$0" | sed '$d'; exit 0 ;;
