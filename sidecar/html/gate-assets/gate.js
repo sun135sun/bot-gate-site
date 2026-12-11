@@ -42,8 +42,20 @@
       history.replaceState(history.state, '', location.pathname + '?' + keep.join('&') + location.hash);
     } catch (_) { /* 改不了就算了,不影響轉走 */ }
   };
+  // 首頁網址設成 https://*.example.com/ 時,轉走前把 * 換成 6 碼隨機小寫英數(abc123.example.com):
+  // 每次轉過去都是沒看過的網域,CDN / 瀏覽器沒有這個網域的快取,訪客一定拿到最新的首頁。
+  // 在瀏覽器換、不在伺服器換:伺服器和頁面資料維持原本的首頁網址,其他程式不用改。
+  // 只換「://*.」開頭這一種寫法(伺服器只接受 * 在網域最前面);首頁網域要有萬用 DNS 和萬用憑證
+  const landing = (url) => {
+    if (typeof url !== 'string' || !/^https?:\/\/\*\./.test(url)) return url;
+    const abc = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    const n = new Uint8Array(6);
+    crypto.getRandomValues(n);
+    const sub = Array.from(n, (b) => abc[b % abc.length]).join('');
+    return url.replace('://*.', `://${sub}.`);
+  };
   // 被判成假量:寫 cookie,來源加 judge=f,轉到「首頁 + link + 原參數 + judge=f」
-  const goJudged = (url) => { markFake(); markReferrer(); location.replace(url); };
+  const goJudged = (url) => { markFake(); markReferrer(); location.replace(landing(url)); };
 
   // ── SHA-256(純 JS,http 環境也能用) ──────────────────────────
   const K = new Uint32Array([
@@ -201,6 +213,7 @@
 
   // ── 結果:正常流量 ───────────────────────────────────────────
   function goHome(url, delay) {
+    url = landing(url);   // 按鈕和自動轉走用同一個網址
     setState('ok');
     $('title').textContent = '确认完成';
     $('desc').textContent = '即将为你前往首页…';
@@ -298,7 +311,7 @@
         setState('ok');
         $('title').textContent = '验证完成';
         $('desc').textContent = '正在前往首页…';
-        setTimeout(() => location.replace(res.url || '/'), 500);
+        setTimeout(() => location.replace(landing(res.url || '/')), 500);
         return;
       }
       // 失敗次數到上限:當成假量

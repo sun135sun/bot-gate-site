@@ -5,6 +5,8 @@
 4. 像人手的拖曳(y 抖動、先加速後減速、間隔不規律)→ 滑塊通過,清掉假量 cookie,轉到「首頁 + link」
 5. 預先載入(prerender)時不偵測、3 秒保底不跑,真的顯示後才開始
 6. 送出判斷(/bg/verify)連線失敗 → 不卡在錯誤畫面,照 3 秒保底轉到「首頁 + judge=f」
+7. (有設環境變數 WILDCARD_GATE 時)首頁設成 http://*.home.test/ 的轉導頁:轉走時 * 換成 6 碼隨機小寫英數,
+   每次都不一樣
 pip install playwright && playwright install chromium
 python tests/test_playwright.py http://127.0.0.1:8080/
 有頭模式需要畫面;在沒有螢幕的 Linux / 容器裡用 xvfb-run 執行,或加 --headless-only。
@@ -16,6 +18,7 @@ import json
 import math
 import random
 import os
+import re
 import sys
 from playwright.sync_api import sync_playwright
 
@@ -150,5 +153,23 @@ with sync_playwright() as p:
     report(page.url.startswith(TARGET + "?link=") and page.url.endswith("&from=PW3&judge=f") and len(fake) == 1,
            f"verify 連線失敗照保底轉走  url={page.url}  bg_fake={'有' if fake else '沒有'}")
     browser.close()
+
+    # 7. 首頁是隨機子網域:用 3 秒保底的路徑測(gate.js 轉走前都經過同一個 landing())
+    WILDCARD = os.environ.get("WILDCARD_GATE")
+    if WILDCARD:
+        home_re = re.compile(r"^http://[a-z0-9]{6}\.home\.test/")
+        urls = []
+        for i in range(2):
+            browser = p.chromium.launch(headless=headless_only)
+            page = browser.new_page()
+            page.route(home_re, lambda route: route.fulfill(body="home"))
+            page.route("**/bg/verify", lambda route: None)
+            page.goto(WILDCARD.rstrip("/") + f"/?from=WC{i}")
+            page.wait_for_timeout(4500)
+            urls.append(page.url)
+            browser.close()
+        ok = (all(home_re.match(u) and u.endswith(f"&from=WC{i}&judge=f") for i, u in enumerate(urls))
+              and urls[0].split("/")[2] != urls[1].split("/")[2])
+        report(ok, f"首頁隨機子網域  {urls[0]}  {urls[1]}")
 
 sys.exit(1 if fails else 0)

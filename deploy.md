@@ -389,7 +389,7 @@ python tests/test_smoke.py https://go.example.com
 
 | 要做的事 | 怎麼做 |
 |---|---|
-| 換首頁網址 | 改轉導頁 server 的 `$bg_target_url` → `sudo nginx -t && sudo systemctl reload nginx`(判斷程式不用動) |
+| 換首頁網址 | 改轉導頁 server 的 `$bg_target_url` → `sudo nginx -t && sudo systemctl reload nginx`(判斷程式不用動)。要避開首頁的 CDN 快取可以寫成 `https://*.example.com/`(每次轉到隨機子網域,首頁那邊要先設好萬用 DNS / 憑證,見 README「首頁用隨機子網域」) |
 | 換轉頁畫面風格 | 改轉導頁 server 的 `$bg_style`(沒設 = `gate.html`)→ `sudo nginx -t && sudo systemctl reload nginx` |
 | 換連結預覽卡片 | 改轉導頁 server 的 `$bg_preview_title` / `$bg_preview_desc` / `$bg_preview_image` → `sudo nginx -t && sudo systemctl reload nginx`。各平台會快取卡片,已經貼過的連結不一定馬上更新(FB 可用「分享偵錯工具」重新抓) |
 | 再加一個轉導頁網域 | DNS 指到主機 → 照步驟 3.5 第 2 點再加一個 server(自己的 `server_name`、憑證、`set $bg_target_url`),同樣 `include` `cdn-realip.conf`(有 CDN 時)和 `bot-gate.conf` → `sudo nginx -t && sudo systemctl reload nginx`;CDN 照第 4 點設定。判斷程式不用動 |

@@ -74,6 +74,15 @@
 #   - 判斷程式是共用的,重跑 deploy.sh 會更新所有網域用的頁面檔案;之前用舊版 deploy.sh 部署、
 #     設定檔裡沒有 $bg_style 的網域會用 gate.html,要換風格就用那個網域的設定加 GATE_STYLE 重跑一次
 #
+# 首頁用隨機子網域(避開首頁的 CDN 快取,讓訪客一定看到最新的首頁):TARGET_URL 網域最前面寫 *.:
+#   sudo sh deploy.sh GATE_DOMAIN=go.example.com 'TARGET_URL=https://*.home.com/'
+#   - 每次轉去首頁時,瀏覽器把 * 換成 6 碼隨機小寫英數:https://k3x9qa.home.com/?link=…
+#   - 首頁那邊要先準備好(這支腳本不會動首頁):DNS 萬用紀錄 *.home.com、CDN 接受 *.home.com、
+#     憑證涵蓋 *.home.com、首頁 nginx 的 server_name 有 *.home.com
+#   - 每個訪客的網域都不一樣:CDN 快取不到首頁和它用到的圖片 / JS(全部回源),首頁的 cookie、
+#     localStorage 也不會跨次保留(除非首頁把 cookie 設在 .home.com)
+#   - * 只能在網域最前面、後面至少兩層網域(*.com 不行)
+#
 # 換首頁網址 / 換 CDN / 改 GATE_PATHS / 改 GATE_STYLE:改設定後重跑一次。
 # 預覽卡片標題等選用設定:直接改 /etc/nginx/conf.d/bot-gate-<網域>.conf 裡的 $bg_preview_*,
 #   但重跑 deploy.sh 會覆寫這個檔案,改了的話之後重跑前要先抄下來。
@@ -87,7 +96,7 @@
 
 # ---------------------------- 要改的設定 ----------------------------
 GATE_DOMAIN="go.aiaaaiii.xyz"          # 轉導頁網域(發出去的連結用這個),DNS 要指到這台;可以寫 *.example.com(見上面「萬用網域」)
-TARGET_URL="https://github.com/" # 判斷完要轉去的首頁:http(s):// 開頭,可以有路徑,不能有 ? 或 #
+TARGET_URL="https://github.com/" # 判斷完要轉去的首頁:http(s):// 開頭,可以有路徑,不能有 ? 或 #;網域可以寫 *.home.com(見上面「隨機子網域」)
 HTTP_PORT=80                          # nginx 對外的 HTTP port(CDN 回源連這個 port)
 # 只讓這些路徑當轉導頁,其他路徑回 403(空白分隔,例:"/ccc" 或 "/ccc /ddd");空白 = 整個網域都是轉導頁
 GATE_PATHS="/ccc"                         # 也可以寫在網域後面:GATE_DOMAIN="*.example.com/ccc"
@@ -176,6 +185,13 @@ fi
 url_re='^https?://[^]?#[:space:]"'"'"'$\;{}[]+$'
 [[ "$TARGET_URL" =~ $url_re ]] \
     || die "TARGET_URL 格式不對:要 http:// 或 https:// 開頭,不能有 ? # 空白 引號 \$ \\ ; { }"
+# 隨機子網域:* 只能在網域最前面(判斷程式也只接受這樣,其他位置瀏覽器不會換),後面至少兩層網域
+if [[ "$TARGET_URL" == *"*"* ]]; then
+    [[ "$TARGET_URL" =~ ^https?://\*\.[A-Za-z0-9-]+\.[A-Za-z0-9.-]+(:[0-9]+)?(/[^*]*)?$ ]] \
+        || die "TARGET_URL 的 * 只能寫在網域最前面、後面至少兩層網域,例如 https://*.home.com/"
+    home_base=${TARGET_URL#*://\*.}; home_base=${home_base%%/*}; home_base=${home_base%:*}
+    warn "首頁 $TARGET_URL 用隨機子網域:首頁的 DNS 萬用紀錄、CDN、憑證、nginx server_name 都要涵蓋 *.$home_base(這支腳本不會檢查)"
+fi
 # 首頁在轉導頁網域上:轉導頁網域的每個路徑都是轉導頁,判斷完又會轉回轉導頁,一直繞圈
 target_host=${TARGET_URL#*://}; target_host=${target_host%%/*}; target_host=${target_host%:*}; target_host=${target_host,,}
 if [ "$target_host" = "$GATE_DOMAIN" ]; then

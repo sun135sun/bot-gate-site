@@ -167,6 +167,18 @@ if MISSING:
         assert s == 421 and "沒有設定首頁網址" in body and "bg-data" not in body, f"status={s}"
 
 
+WILDCARD = os.environ.get("WILDCARD_GATE")
+if WILDCARD:
+    @case("首頁設成 http://*.home.test/:伺服器照原樣放進頁面(* 由瀏覽器轉走前換成隨機子網域)")
+    def _():
+        req = urllib.request.Request(WILDCARD + "/?from=W1", headers=BROWSER_HEADERS)
+        with OPENER.open(req, timeout=10) as r:
+            d = gate_data(r.read().decode("utf-8"))
+        target, q = split_url(d["jf"])
+        assert target == "http://*.home.test/", d["jf"]
+        assert q == {"from": "W1", "link": WILDCARD + "/?from=W1", "judge": "f"}, q
+
+
 @case("連結上自己帶的 link、judge 不會帶到首頁參數;link 仍是原樣")
 def _():
     _, _, body = get("/?from=A&judge=t&link=fake")

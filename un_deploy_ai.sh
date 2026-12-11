@@ -37,7 +37,7 @@
 
 # ---------------------------- 要改的設定 ----------------------------
 GATE_DOMAIN="*.aiaaaiii.cc"          # 轉導頁網域(發出去的連結用這個),DNS 要指到這台;可以寫 *.example.com
-TARGET_URL="https://ai-a-i.aiaaaiii.top/ai" # 判斷完要轉去的首頁:http(s):// 開頭,可以有路徑,不能有 ? 或 #
+TARGET_URL="https://*.aiaaaiii.top/ai" # 判斷完要轉去的首頁:http(s):// 開頭,可以有路徑,不能有 ? 或 #
 HTTP_PORT=80                          # nginx 對外的 HTTP port(CDN 回源連這個 port)
 # 只讓這些路徑當轉導頁,其他路徑回 403(空白分隔,例:"/ccc" 或 "/ccc /ddd");空白 = 整個網域都是轉導頁
 GATE_PATHS="/ddd"

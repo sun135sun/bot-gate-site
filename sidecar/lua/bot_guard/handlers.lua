@@ -12,9 +12,12 @@ local TEMPLATES = {}
 
 -- 首頁網址的格式:http(s):// 開頭,可以有路徑,不能有參數或 #
 -- (參數由轉導頁接上去;nginx 的保底轉址也是直接接 ?參數)。只有網域時補一個 /,統一成 https://網域/?參數。
+-- 網域最前面可以是 *.(https://*.example.com/):原樣放進頁面,由瀏覽器轉走前換成隨機子網域(gate.js 的 landing),
+-- 避開首頁的 CDN 快取。* 出現在其他地方(www.*.com、路徑)瀏覽器不會換、會轉到壞掉的網址,所以當成格式不對
 -- 格式不對回傳 nil
 local function normalize_target(t)
     if type(t) ~= "string" or not t:match("^https?://[^/?#]+[^?#]*$") then return nil end
+    if t:gsub("^(https?://)%*%.", "%1", 1):find("*", 1, true) then return nil end
     if not t:match("^https?://[^/]+/") then t = t .. "/" end
     return t
 end
