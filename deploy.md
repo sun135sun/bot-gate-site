@@ -22,7 +22,7 @@
 | 轉導頁網域 | 發給對方的連結用的網域,例如 `go.example.com`。只給轉導頁用 |
 | 首頁網址 | 判斷完轉過去的地方,例如 `https://www.example.com/` |
 | 既有 nginx | 主機上原本就在跑的網頁伺服器(服務名稱 `nginx`),負責 80 / 443 和 HTTPS 憑證 |
-| 判斷程式 | OpenResty 跑的轉導頁程式(服務名稱 `bot-gate`),只聽本機的 `127.0.0.1:8081`,不碰 HTTPS |
+| 判斷程式 | OpenResty 跑的轉導頁程式(服務名稱 `bot-gate`),只聽本機的 `127.0.0.1:5088`,不碰 HTTPS |
 | HTTPS 憑證 | 給既有 nginx 用,跟訪客的瀏覽器加密連線。照你們原本的方式設定(certbot、買的憑證、CDN 都可以) |
 | 金鑰(`secret`) | 寫在判斷程式的設定檔 `config.lua`,**跟 HTTPS 無關**。一串隨機文字,用來替轉頁頁面發出的「一次性驗證碼」蓋章,收回來時檢查章對不對,確保驗證碼是判斷程式自己發的、沒被改過 |
 | 專案 | 這份程式碼的資料夾 `bot-gate-site/`,下面的指令都在這個資料夾裡執行 |
@@ -38,12 +38,12 @@
                                ▼
 ┌───────────────────────── 這台主機 ──────────────────────────┐
 │ 既有 nginx(服務名稱 nginx,對外 80 / 443)                    │
-│   轉導頁網域 go.example.com:整個轉給 127.0.0.1:8081         │
+│   轉導頁網域 go.example.com:整個轉給 127.0.0.1:5088         │
 │   其他網站(含首頁,如果也在這台):原本的設定,不改             │
 │                              │                              │
 │                              │                              │
 │                              ▼                              │
-│ OpenResty 判斷程式(服務名稱 bot-gate,127.0.0.1:8081)        │
+│ OpenResty 判斷程式(服務名稱 bot-gate,127.0.0.1:5088)        │
 │   只給本機的 nginx 連,外面連不到                            │
 │   程式在 /opt/bot-gate/,判斷紀錄在 /opt/bot-gate/logs/      │
 │                                                             │
@@ -183,7 +183,7 @@ sudo systemctl enable --now bot-gate
 
 ```bash
 sudo systemctl status bot-gate                                              # active (running)
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8081/gate-assets/gate.css   # 200
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:5088/gate-assets/gate.css   # 200
 ```
 
 `bot-gate.service` 假設 OpenResty 指令在 `/usr/bin/openresty`(官方套件的位置),不同的話改 `ExecStart` 那兩行。
@@ -432,14 +432,14 @@ python tests/test_smoke.py https://go.example.com
 |---|---|
 | `systemctl status bot-gate` 顯示 `config.lua 的 secret(金鑰)要設成 16 個字以上` | 金鑰空白或太短。`openssl rand -hex 32` 產生一把,改 `config.lua` 的 `secret`(步驟 3.2) |
 | 轉導頁顯示「此轉導頁還沒有設定首頁網址」,log 有 `首頁網址沒有設定或格式不對` | 那個轉導頁 server 沒有 `set $bg_target_url`,或寫錯格式(要 `https://` 開頭、不能有 `?`、`#`)。改好後 `sudo nginx -t && sudo systemctl reload nginx`(步驟 3.5) |
-| 轉導頁沒出現轉頁畫面,一打開就到首頁 | 判斷程式沒在跑(nginx error log 有 `connect() to 127.0.0.1:8081 failed`),這是保底行為,這段時間沒有判斷。看 `sudo systemctl status bot-gate` |
+| 轉導頁沒出現轉頁畫面,一打開就到首頁 | 判斷程式沒在跑(nginx error log 有 `connect() to 127.0.0.1:5088 failed`),這是保底行為,這段時間沒有判斷。看 `sudo systemctl status bot-gate` |
 | 很多人一打開就是滑塊,log 裡大家 IP 都一樣(而且是 CDN 的 IP)、reasons 有 `rate_hard` | 沒有還原真實 IP:轉導頁的 server 裡沒有 `include /etc/nginx/snippets/cdn-realip.conf;`,或 `real_ip_header` 不是這家 CDN 的標頭(步驟 3.5 第 4 點) |
 | `link` 是 `http://` 開頭 | CDN 到主機這段是 HTTP:Cloudflare 的 SSL 模式是 Flexible,改成 Full (strict);其他 CDN 把來源通訊協定改成 HTTPS(步驟 3.5 第 4 點) |
 | 每個訪客的 reasons 都有 `proxy_headers` | CDN 在請求加了 `Via` 標頭(CloudFront 等),見步驟 3.5 第 4 點 c 第 3 點 |
 | 每個訪客的 reasons 都有 `no_accept_language`、`no_accept_encoding` 之類 | CDN 沒把瀏覽器的標頭原樣轉給主機,照步驟 3.5 第 4 點的表設定(CloudFront 要用 `AllViewer…` 的 origin request policy) |
 | 活動連結擴散時很多人一打開就是滑塊,log 的 reasons 有 `rate_hard`,IP 都不一樣但前三碼相同 | 行動網路很多人共用同一段 IP,調高 `config.lua` 的 `rate_gate_soft`、`rate_gate_hard` |
 | `link` 的網址開頭是 `http://` | 轉導頁前面還有一層負責 HTTPS 的負載平衡器,nginx 以為是 http。把 `bot-gate.conf` 的 `X-Forwarded-Proto` 改成負載平衡器給的值 |
-| RHEL / CentOS:`connect() to 127.0.0.1:8081 failed (13: Permission denied)` | SELinux 不讓 nginx 連本機 port:`sudo setsebool -P httpd_can_network_connect 1` |
+| RHEL / CentOS:`connect() to 127.0.0.1:5088 failed (13: Permission denied)` | SELinux 不讓 nginx 連本機 port:`sudo setsebool -P httpd_can_network_connect 1` |
 | 監控工具(UptimeRobot、curl 等)檢查轉導頁一直是 403 | 監控工具本身就是程式,會被當成機器程式擋掉。改監控 `https://轉導頁網域/robots.txt`(一定回 200,而且會經過 nginx 和判斷程式),或監控時帶一般瀏覽器的 User-Agent 和 `Accept-Language` |
 | 連結貼在群組沒有預覽卡片,或卡片顯示「正在前往首頁…」 | 那個平台的預覽機器人不在 `config.lua` 的 `preview_bots` 裡。看 log 裡那次的 `ua=`,把它的關鍵字(小寫)加進 `preview_bots` → `sudo systemctl reload bot-gate` |
 | 想改成判斷程式掛掉時顯示錯誤頁,而不是直接轉首頁 | 刪掉 `bot-gate.conf` 裡的 `proxy_intercept_errors on;` 和 `error_page 500 502 503 504 = @bg_down;` |

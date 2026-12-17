@@ -1,6 +1,6 @@
 # 本機一鍵測試(說明見 README「本機測試(Docker)」),架構跟線上一樣:
 #   web     = 一般 nginx(模擬既有 nginx):8080 / 8082 當兩個轉導頁網域、8090 / 8091 當各自的首頁
-#   sidecar = 旁掛 OpenResty(轉導頁的判斷),共用 web 的網路,跟線上一樣只聽 127.0.0.1:8081
+#   sidecar = 旁掛 OpenResty(轉導頁的判斷),共用 web 的網路,跟線上一樣只聽 127.0.0.1:5088
 #   只開站:      docker compose up --build   → 轉導頁 http://localhost:8080/?from=Qaws1
 #   跑全部測試:  docker compose --profile test down
 #                docker compose --profile test up --build --force-recreate --abort-on-container-exit --exit-code-from test

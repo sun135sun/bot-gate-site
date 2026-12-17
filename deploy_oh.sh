@@ -87,6 +87,20 @@
 # 預覽卡片標題等選用設定:直接改 /etc/nginx/conf.d/bot-gate-<網域>.conf 裡的 $bg_preview_*,
 #   但重跑 deploy.sh 會覆寫這個檔案,改了的話之後重跑前要先抄下來。
 #
+# 換判斷程式的 port(SIDECAR_PORT;只有「這台已經部署過、要從舊 port 換到新 port」才照這個做,新主機直接部署就好):
+#   1. 先確認新 port 沒有別的程式在用(沒有輸出 = 空的):
+#        sudo ss -ltnp | grep ':5088 '
+#   2. 這台每個轉導頁網域用的部署腳本,SIDECAR_PORT 都改成同一個新 port(例如 deploy_ai.sh、deploy_oh.sh 都改)
+#   3. 第一個網域加 FORCE=1 重跑,其他網域照常重跑:
+#        sudo sh deploy_ai.sh FORCE=1
+#        sudo sh deploy_oh.sh
+#      - 為什麼要 FORCE=1:port 是所有網域共用的,這台還有其他網域、port 又跟上次部署的不一樣時,腳本會停下來
+#        (避免默默改到其他網域);FORCE=1 = 確定所有網域一起換
+#      - 第一個跑完,判斷程式和 nginx 就已經換到新 port(所有網域一起生效);其他網域重跑是確認沒問題、記錄一致
+#      - 切換那幾秒(判斷程式換好、nginx 還沒 reload)訪客會不經判斷直接到首頁,挑流量少的時候換
+#   - 也可以先用 un_deploy.sh 把所有網域移除再重新部署,這樣不用 FORCE=1;但金鑰會重新產生,
+#     而且移除到裝好之間轉導頁網域會連到 nginx 預設網站(不會轉首頁),停機時間比較長
+#
 # 移除某個轉導頁網域:
 #   sudo rm /etc/nginx/conf.d/bot-gate-<網域>.conf && sudo nginx -t && sudo systemctl reload nginx
 # 整個停用判斷程式(轉導頁會直接帶人去首頁):sudo systemctl disable --now bot-gate
@@ -112,7 +126,7 @@ COUNTRY_HEADER=""
 # CDN 會在請求加 Via 標頭(例如 CloudFront)時設 1,不然每個訪客都 +15 分(見 deploy.md 3.5 第 4 點 c)
 STRIP_VIA=0
 
-SIDECAR_PORT=18082                     # 判斷程式只聽本機的這個 port,跟別的程式衝突才要改
+SIDECAR_PORT=5088                    # 判斷程式只聽本機的這個 port,跟別的程式衝突才要改;已經部署過要換 port 見上面「換判斷程式的 port」
 # --------------------------------------------------------------------
 
 # 用 sh 執行時(Ubuntu 的 sh 是 dash)改用 bash 重跑:下面用到 bash 的語法
@@ -277,9 +291,17 @@ $(sed 's/^/           /' <<<"$sub")"
     fi
 fi
 
-# 判斷程式的 port 被別的程式占用(自己的 bot-gate 占用沒關係)
-if ss -Hltn "sport = :$SIDECAR_PORT" 2>/dev/null | grep -q . && ! systemctl is-active -q bot-gate 2>/dev/null; then
-    die "127.0.0.1:$SIDECAR_PORT 已經被其他程式使用,換一個 SIDECAR_PORT"
+# 判斷程式的 port 被別的程式占用 → 停止(bot-gate 自己占用沒關係)。
+# 要用 ss -p 看是誰在聽,不能只看 bot-gate 有沒有在跑:換 SIDECAR_PORT 時 bot-gate 在跑(聽舊 port),
+# 新 port 卻可能是別的程式的;那樣 reload 綁不到新 port、判斷程式默默留在舊設定,下次重開機就起不來。
+# 聽 port 的有 master 和 worker,master 就是 systemd 的 MainPID(沒在跑時是 0)
+if ss -Hltn "sport = :$SIDECAR_PORT" 2>/dev/null | grep -q .; then
+    gate_pid=$(systemctl show -p MainPID --value bot-gate 2>/dev/null || true)
+    if [ -z "$gate_pid" ] || [ "$gate_pid" = 0 ] \
+       || ! ss -Hltnp "sport = :$SIDECAR_PORT" 2>/dev/null | grep -q "pid=$gate_pid,"; then
+        die "port $SIDECAR_PORT 已經被其他程式使用,換一個 SIDECAR_PORT(所有轉導頁網域要用同一個值):
+$(ss -Hltnp "sport = :$SIDECAR_PORT" 2>/dev/null | sed 's/^/      /')"
+    fi
 fi
 ok "轉導頁 $GATE_DOMAIN${GATE_PATHS:+(只有 $GATE_PATHS,其他路徑 403)} → 首頁 $TARGET_URL(HTTP port $HTTP_PORT,CDN 標頭=${CDN_IP_HEADER:-沒有 CDN},風格=${GATE_STYLE:-預設 gate.html})"
 # 判斷程式共用,這次會更新所有網域用的頁面檔案:列出其他網域各用哪個風格,舊版 deploy.sh 部署的(沒有 $bg_style)會用 gate.html
