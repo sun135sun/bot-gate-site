@@ -53,7 +53,7 @@ COUNTRY_HEADER=""
 # CDN 會在請求加 Via 標頭(例如 CloudFront)時設 1,不然每個訪客都 +15 分(見 deploy.md 3.5 第 4 點 c)
 STRIP_VIA=0
 
-SIDECAR_PORT=8081                     # 判斷程式只聽本機的這個 port,跟別的程式衝突才要改
+SIDECAR_PORT=18082                     # 判斷程式只聽本機的這個 port,跟別的程式衝突才要改
 # --------------------------------------------------------------------
 
 # 用 sh 執行時(Ubuntu 的 sh 是 dash)改用 bash 重跑
