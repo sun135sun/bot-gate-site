@@ -1,0 +1,56 @@
+# ai 網站(deploy_ai.sh)的本機測試:只有這個網站的轉導頁,設定在 demo/site-ai.conf(說明見 README「各網站單獨測試」)
+#   web     = 一般 nginx:8087 當轉導頁(只開 /ddd)、8092 當首頁
+#   sidecar = 判斷程式,跟 docker-compose.yml 同一份程式(線上所有網站共用一個判斷程式)
+#   只開站:      docker compose -f docker-compose-ai.yml up --build   → 轉導頁 http://localhost:8087/ddd?from=Qaws1
+#   跑測試:      docker compose -f docker-compose-ai.yml --profile test down
+#                docker compose -f docker-compose-ai.yml --profile test up --build --force-recreate --abort-on-container-exit --exit-code-from test
+# 判斷邏輯(分數、滑塊、頻率、CDN)的完整測試在 docker-compose.yml,這裡只測這個網站的設定 + 真的瀏覽器走一遍。
+# port 跟 docker-compose.yml、其他網站都錯開,可以同時開。
+
+# 專案名稱一定要有:同一個資料夾的 compose 預設是同一個專案,沒有的話會把 docker-compose.yml 開的容器換掉
+name: bot-gate-ai
+
+services:
+  web:
+    image: nginx:1.27-alpine
+    ports:
+      - "8087:8087"
+      - "8092:8092"
+    volumes:
+      - ./nginx/bot-gate-upstream.conf:/etc/nginx/conf.d/bot-gate-upstream.conf:ro
+      - ./nginx/bot-gate.conf:/etc/nginx/snippets/bot-gate.conf:ro
+      - ./demo/site-ai.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./demo/site:/usr/share/nginx/html:ro
+    healthcheck:
+      # 經過 nginx → 判斷程式,兩邊都起來才算好(/robots.txt 不受 GATE_PATHS 限制)。要看內容:
+      # 判斷程式沒起來時 nginx 的 @bg_down 對任何路徑都回 200 的保底頁,只看狀態碼會誤判成好了
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8087/robots.txt | grep -q Disallow"]
+      start_period: 30s
+      start_interval: 2s
+      interval: 30s
+      timeout: 2s
+      retries: 3
+
+  sidecar:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    network_mode: "service:web"
+
+  test:
+    profiles: ["test"]
+    image: mcr.microsoft.com/playwright/python:v1.49.1-noble
+    depends_on:
+      web:
+        condition: service_healthy
+    volumes:
+      - ./tests:/tests:ro
+    working_dir: /tests
+    environment:
+      GATE_TARGET: http://localhost:8092/ai
+      SITE_PATHS: /ddd
+      SITE_STYLE: ai
+    command: >
+      sh -c "pip install -q --root-user-action=ignore playwright==1.49.1 &&
+             echo '== 網站設定' && python test_site.py http://web:8087 &&
+             echo '== Playwright' && xvfb-run -a python test_playwright.py http://web:8087/ddd"

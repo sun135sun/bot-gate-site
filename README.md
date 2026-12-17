@@ -336,7 +336,31 @@ docker compose up -d --build      # 開起來
 
 收掉:`docker compose --profile test down`
 
-### 5.3 注意
+### 5.3 各網站單獨測試(docker-compose-ai.yml、docker-compose-oh.yml)
+
+上面的 `docker-compose.yml` 測的是判斷程式本身(所有網站共用同一份程式)。每個網站自己的設定(轉頁風格、只開哪些路徑、首頁網址)另外各有一份 compose,照線上 `deploy_ai.sh`、`deploy_oh.sh` 的設定:
+
+| 網站 | 部署腳本 | 本機設定 | 轉導頁 | 首頁 |
+| ---- | -------- | -------- | ------ | ---- |
+| ai | `deploy_ai.sh` | `demo/site-ai.conf`(風格 `ai`、只開 `/ddd`) | http://localhost:8087/ddd?from=Qaws1 | http://localhost:8092/ai |
+| oh | `deploy_oh.sh` | `demo/site-oh.conf`(風格 `oh`、只開 `/cc`) | http://localhost:8088/cc?from=Qaws1 | http://localhost:8093/ohohoh |
+
+```bash
+# 跑測試(換成 docker-compose-oh.yml 就是測 oh)
+docker compose -f docker-compose-ai.yml --profile test down
+docker compose -f docker-compose-ai.yml --profile test up --build --force-recreate --abort-on-container-exit --exit-code-from test
+# 自己用瀏覽器看:開起來後開上面表格的轉導頁網址
+docker compose -f docker-compose-ai.yml up -d --build
+docker compose -f docker-compose-ai.yml down        # 收掉
+```
+
+- 測試內容:`tests/test_site.py`(轉頁風格對、首頁網址對、開放的路徑和底下的路徑是轉導頁、其他路徑 403、判斷程式自己的路徑開著)+ `tests/test_playwright.py`(用真的瀏覽器在這個網站的轉頁畫面走一遍保底、滑塊)。
+- 每份 compose 的 port、專案名稱都不一樣,三份可以同時開。
+- 跟線上刻意不同:首頁換成本機網址(線上的 `*.` 隨機子網域由 `docker-compose.yml` 的 8086 測);沒有 CDN(CDN 的行為由 `docker-compose.yml` 的 8084 / 8085 測)。
+- **改了 `deploy_xx.sh` 的 `GATE_STYLE`、`GATE_PATHS`,`demo/site-xx.conf` 要一起改。**
+- 新增網站:複製一份 `docker-compose-oh.yml`、`demo/site-oh.conf`,把 `oh`、port(轉導頁、首頁各一個,跟其他網站錯開)、`/cc`、首頁路徑換成新網站的。
+
+### 5.4 注意
 
 - 「真人正常通過」這條路沒辦法完全自動化(自動化瀏覽器本來就會被判可疑),上線前請用自己的手機和電腦各走一次。
 - 金鑰(`config.lua` 的 `secret`,64 碼隨機文字)寫在程式裡,拿得到程式碼的人都看得到;上線前要換一把自己的,之後定期換(`deploy.md` 步驟 3.2、第 6 節)。這把金鑰是判斷程式替驗證碼蓋章用的,跟 HTTPS 憑證無關。
@@ -373,9 +397,11 @@ docker compose up -d --build      # 開起來
 | `nginx/bot-gate-upstream.conf`、`nginx/bot-gate.conf` | 給既有 nginx 的設定片段                                          |
 | `nginx/cdn-realip.conf` | 前面有 CDN 時從 CDN 標頭取訪客真實 IP(只填標頭名稱,不用 IP 網段;預設 Cloudflare) |
 | `demo/nginx-site.conf` | 本機測試用的 nginx 設定(轉導頁 8080 → 首頁 8090、轉導頁 8082 → 首頁 8091) |
+| `demo/site-ai.conf`、`demo/site-oh.conf` | 各網站單獨測試用的 nginx 設定(照 `deploy_ai.sh`、`deploy_oh.sh`,見 5.3) |
 | `demo/site/index.html`                                | 本機測試用的首頁,會顯示收到的參數                                |
 | `tests/`                                              | 自動測試                                                         |
 | `docker/Dockerfile`、`docker-compose.yml`             | 本機一鍵測試                                                     |
+| `docker-compose-ai.yml`、`docker-compose-oh.yml`      | 各網站單獨測試(見 5.3)                                          |
 | `deploy.md`                                           | 線上部署教學                                                     |
 
 ### 7.2 常用設定(`config.lua`)
