@@ -68,7 +68,7 @@
 # 轉頁畫面風格(同一台的多個轉導頁網域各用各的):GATE_STYLE 填風格名稱:
 #   sudo sh deploy.sh GATE_DOMAIN=go.example.com TARGET_URL=https://www.example.com/ GATE_STYLE=ai
 #   - 空白(預設)= sidecar/html/gate.html + gate-assets/gate.css(原始版)
-#   - ai = sidecar/html/gate-ai.html + gate-assets/gate-ai.css(米白咖啡色),oh = gate-oh.html + gate-oh.css(黑底橘色)
+#   - ai = sidecar/html/gate-ai.html + gate-assets/gate-ai.css(白灰長板),oh = gate-oh.html + gate-oh.css(黑底橘色)
 #   - 要新增風格就照這個檔名多放一組(名稱只能小寫英數字)
 #   - 每個轉導頁網域各自設定,寫進該網域的 /etc/nginx/conf.d/bot-gate-<網域>.conf($bg_style)
 #   - 判斷程式是共用的,重跑 deploy.sh 會更新所有網域用的頁面檔案;之前用舊版 deploy.sh 部署、

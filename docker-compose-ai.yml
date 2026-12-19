@@ -1,4 +1,4 @@
-# ai 網站(deploy_ai.sh)的本機測試:只有這個網站的轉導頁,設定在 demo/site-ai.conf(說明見 README「各網站單獨測試」)
+# ai 網站(deploy_ai.sh)的本機測試:只有這個網站的轉導頁,設定在 demo/site-ai.conf(說明見 README「5. 測試說明」)
 #   web     = 一般 nginx:8087 當轉導頁(只開 /ddd)、8092 當首頁
 #   sidecar = 判斷程式,跟 docker-compose.yml 同一份程式(線上所有網站共用一個判斷程式)
 #   只開站:      docker compose -f docker-compose-ai.yml up --build   → 轉導頁 http://localhost:8087/ddd?from=Qaws1

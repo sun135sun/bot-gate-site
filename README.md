@@ -190,7 +190,7 @@ server {
 
 | 項目 | 說明 |
 | ---- | ---- |
-| 現有的風格 | 沒設 = `gate.html` + `gate.css`(原始版,跟著系統淺色 / 深色);`ai` = `gate-ai.html` + `gate-ai.css`(米白咖啡色);`oh` = `gate-oh.html` + `gate-oh.css`(黑底橘色) |
+| 現有的風格 | 沒設 = `gate.html` + `gate.css`(原始版,跟著系統淺色 / 深色);`ai` = `gate-ai.html` + `gate-ai.css`(白灰長板);`oh` = `gate-oh.html` + `gate-oh.css`(黑底橘色) |
 | 新增風格 | 複製 `gate.html` 成 `gate-<名稱>.html`、`gate.css` 成 `gate-assets/gate-<名稱>.css`,html 裡的 css 網址改成 `gate-<名稱>.css`;名稱只能小寫英數字。頁面文字、結構(id)要跟 `gate.html` 一樣,`gate.js` 共用 |
 | 名稱打錯 / 檔案不在 | 轉導頁照常運作、改用 `gate.html`,判斷紀錄有 `的風格 … 找不到` |
 | 改完怎麼生效 | 改 nginx:`sudo nginx -t && sudo systemctl reload nginx`;新增或改了頁面檔案:複製到 `/opt/bot-gate/` 後 `sudo systemctl reload bot-gate`。用 `deploy.sh` 的話設 `GATE_STYLE=名稱` 重跑 |
@@ -298,70 +298,141 @@ server {
 
 ## 5. 測試說明
 
-### 5.1 一鍵自動測試(Docker)
+本機用 Docker 測試，不用動線上主機。分成三件事，照順序看：
 
-只需要 Docker Desktop(或 Linux 的 Docker Engine + compose plugin),不用裝其他東西。Docker 裡的架構跟線上一樣:nginx 的 8080 當轉導頁網域、8090 當首頁;OpenResty 跟 nginx 共用網路。
+| 步驟 | 做什麼 | 什麼時候做 |
+| ---- | ------ | ---------- |
+| [5.1 安裝](#51-安裝第一次做一次) | 裝 Docker、確認 port 沒被佔用 | 第一次做一次 |
+| [5.2 自動測試](#52-自動測試跑完自己結束不用開網址) | 一行指令跑完所有檢查，看結果是不是全部 `PASS` | 改了程式、上線前 |
+| [5.3 自己用瀏覽器看](#53-自己用瀏覽器看開站--開網址--收掉) | 把網站開起來，用自己的瀏覽器開網址看畫面 | 想看轉頁畫面、手動試滑塊時 |
+
+> **自動測試和自己用瀏覽器看是兩件事**:自動測試會在 Docker 裡自己開瀏覽器測、測完網站就關掉,跑完**不用、也開不了**任何網址;要自己開網址看,要另外照 5.3 把網站開起來。
+
+本機有三份測試設定(都在 `bot-gate-site` 資料夾裡),指令差在 `-f 檔名`:
+
+| 測什麼 | 設定檔 | 指令裡寫 | 轉導頁(開這個網址) | 判斷完會轉到的首頁 |
+| ------ | ------ | -------- | ------------------- | ------------------ |
+| 判斷程式本身(分數、滑塊、頻率、CDN,所有網站共用) | `docker-compose.yml` | 不用寫 `-f` | http://localhost:8080/index.html?from=Qaws1 <br> http://localhost:8082/index.html?from=Qaws1(第二個轉導頁) | http://localhost:8090/ <br> http://localhost:8091/ |
+| ai 網站(`deploy_ai.sh` 的設定:風格 `ai`、只開 `/ddd`) | `docker-compose-ai.yml` | `-f docker-compose-ai.yml` | http://localhost:8087/ddd?from=Qaws1 | http://localhost:8092/ai |
+| oh 網站(`deploy_oh.sh` 的設定:風格 `oh`、只開 `/cc`) | `docker-compose-oh.yml` | `-f docker-compose-oh.yml` | http://localhost:8088/cc?from=Qaws1 | http://localhost:8093/ohohoh |
+
+首頁是測試用的假首頁,會把收到的 `from`、`link`、`judge` 顯示出來。
+
+### 5.1 安裝(第一次做一次)
+
+1. 裝 Docker:Mac / Windows 裝 [Docker Desktop](https://www.docker.com/products/docker-desktop/);Linux 裝 Docker Engine + compose plugin。不用裝 nginx、OpenResty、Python 或瀏覽器,全部在 Docker 裡。
+2. 打開 Docker Desktop,等左下角顯示 Engine running。之後每次測試前 Docker Desktop 都要開著,沒開會出現 `Cannot connect to the Docker daemon`。
+3. 確認裝好了(有印出版本就對了):
+
+   ```bash
+   docker compose version
+   ```
+
+4. 進到專案資料夾(有 `docker-compose.yml` 的那一層),**之後所有指令都在這裡打**:
+
+   ```bash
+   cd bot-gate-site
+   ```
+
+5. 確認這些 port 沒被其他程式佔用:8080、8082、8090、8091(判斷程式)、8087、8092(ai)、8088、8093(oh)。被佔用時開站會出現 `port is already allocated`。
+
+第一次跑會下載 nginx、OpenResty 和測試用的瀏覽器(Playwright,約 2 GB),要等幾分鐘;之後就快了。
+
+### 5.2 自動測試(跑完自己結束,不用開網址)
+
+每次都是兩行指令,以 ai 網站為例:
 
 ```bash
-cd bot-gate-site
+# 第 1 行:先把之前開著的收掉。只是收掉,不會測試、也不會開站;本來就沒開也照打,不會出錯
+docker compose -f docker-compose-ai.yml --profile test down
+
+# 第 2 行:重新建立、開站、跑測試,測完全部自動停下來
+docker compose -f docker-compose-ai.yml --profile test up --build --force-recreate --abort-on-container-exit --exit-code-from test
+```
+
+測 oh 把兩行的 `docker-compose-ai.yml` 換成 `docker-compose-oh.yml`;測判斷程式本身把 `-f docker-compose-ai.yml` 整段拿掉:
+
+```bash
 docker compose --profile test down
 docker compose --profile test up --build --force-recreate --abort-on-container-exit --exit-code-from test
 ```
 
-第一行先把正在跑的容器收掉:如果之前用 `docker compose up -d` 開著,直接重建時判斷程式的容器有機會在途中被停掉,測試就會中斷(`exit code 137`)。
+**看結果**:
 
-最後顯示 `exit code 0`(或每行都是 `PASS`)就是全部通過。測試內容:
+- 畫面會印很多行,`test-1 |` 開頭的是測試結果,每一項一行 `PASS` 或 `FAIL`。
+- 最後出現 `test-1 exited with code 0` = **全部通過**;不是 0 = 有失敗,往上找 `FAIL` 那行,後面會寫實際拿到什麼。
+- 中間有一段 `CancelledError` 開頭的錯誤訊息是正常的:測試故意讓網路卡住再關掉瀏覽器時印的,不影響結果。
+- 跑完網站已經停了,這時開 http://localhost:8087 之類的網址是打不開的;要看畫面照 5.3。
 
-| 測試                                           | 檢查                                                                                                                                                                                                                    |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/test_playwright.py`(真的 Chrome 瀏覽器) | 自動化瀏覽器會被擋(無頭 403、有頭出滑塊);3 秒保底轉到首頁 + `judge=f` 並寫假量 cookie;首頁收到的來源是轉導頁連結;有假量 cookie 直接出滑塊;像人手的拖曳能通過滑塊並清掉假量 cookie;頁面還沒顯示時(Chrome 預先載入)不偵測;首頁設成 `*.` 時轉走的網域換成 6 碼隨機子網域、每次不同(demo 的 8086) |
-| `tests/test_smoke.py`(只打 HTTP)               | 首頁網址的組法(參數、`link`、`judge`)、不會被拿去轉到別的網站、AI 爬蟲和 curl 403、假量 cookie、滑塊失敗到上限、安全標頭、頻率超限直接滑塊                                                                                  |
+**為什麼要這樣打**:
 
-`--force-recreate` 不能省:頻率計數存在判斷程式的記憶體,最後一項測試會把它打到上限,不重開的話 60 秒內重跑,轉導頁一打開就是滑塊,其他測試會失敗。
+- 第 1 行:如果之前用 5.3 開著網站,直接跑第 2 行,判斷程式的容器有可能在重建途中被停掉,測試會中斷(`exit code 137`)。
+- `--force-recreate` 不能省:頻率計數存在判斷程式的記憶體,測試會把它打到上限,不重開的話 60 秒內重跑,轉導頁一打開就是滑塊,其他測試會失敗。
+- `--build`:轉頁頁面、css、Lua 程式是建立時複製進去的,改了程式要重新建立才會用到新的。
 
-### 5.2 自己用瀏覽器測
+**測試內容**:
 
-```bash
-docker compose up -d --build      # 開起來
-```
+| 設定檔 | 測試 | 檢查 |
+| ------ | ---- | ---- |
+| `docker-compose.yml` | `tests/test_playwright.py`(真的 Chrome 瀏覽器) | 自動化瀏覽器會被擋(無頭 403、有頭出滑塊);3 秒保底轉到首頁 + `judge=f` 並寫假量 cookie;首頁收到的來源是轉導頁連結;有假量 cookie 直接出滑塊;像人手的拖曳能通過滑塊並清掉假量 cookie;頁面還沒顯示時(Chrome 預先載入)不偵測;首頁設成 `*.` 時轉走的網域換成 6 碼隨機子網域、每次不同(demo 的 8086) |
+| `docker-compose.yml` | `tests/test_smoke.py`(只打 HTTP) | 首頁網址的組法(參數、`link`、`judge`)、不會被拿去轉到別的網站、AI 爬蟲和 curl 403、假量 cookie、滑塊失敗到上限、安全標頭、頻率超限直接滑塊 |
+| `docker-compose-ai.yml`、`docker-compose-oh.yml` | `tests/test_site.py` | 轉頁風格對、首頁網址對、開放的路徑和底下的路徑是轉導頁、其他路徑 403、判斷程式自己的路徑開著 |
+| `docker-compose-ai.yml`、`docker-compose-oh.yml` | `tests/test_playwright.py` | 用真的瀏覽器在這個網站的轉頁畫面走一遍保底、滑塊 |
 
-| 要測什麼     | 怎麼做                                                                                             | 預期                                                                                 |
-| ------------ | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| 正常轉頁     | 開 http://localhost:8080/index.html?from=Qaws1                                                     | 轉頁畫面約 1 秒後到 http://localhost:8090/ ,首頁會顯示收到的 `from`、`link`、`judge` |
-| 不同轉導頁轉不同首頁 | 開 http://localhost:8082/index.html?from=Qaws1(第二個轉導頁) | 轉到 http://localhost:8091/ (第二個首頁),`link` 是 `localhost:8082` 的連結 |
-| 假量 → 滑塊  | 開發者工具(F12)→ Application → Cookies → `http://localhost:8080` 新增 `bg_fake` = `1`,再開一次連結 | 直接出滑塊;滑對後轉到首頁,`bg_fake` 被清掉                                           |
-| 擋工具       | `curl -A "GPTBot/1.2" "http://localhost:8080/?from=test"`                                          | `Access denied`                                                                      |
-| 判斷程式掛掉 | `docker compose stop sidecar` 後開連結,測完 `docker compose start sidecar` | 不出現轉頁畫面,直接到首頁(有原參數和 `link`,沒有 `judge`) |
-| 看判斷紀錄   | `docker compose logs -f sidecar`                                                                   | 每次訪問的分數和原因(見 [7.3 看 log](#73-看-log))                                    |
+### 5.3 自己用瀏覽器看(開站 → 開網址 → 收掉)
 
-收掉:`docker compose --profile test down`
+以 ai 網站為例(oh、判斷程式本身一樣,換 `-f` 和網址,見上面 5. 的表格)。
 
-### 5.3 各網站單獨測試(docker-compose-ai.yml、docker-compose-oh.yml)
-
-上面的 `docker-compose.yml` 測的是判斷程式本身(所有網站共用同一份程式)。每個網站自己的設定(轉頁風格、只開哪些路徑、首頁網址)另外各有一份 compose,照線上 `deploy_ai.sh`、`deploy_oh.sh` 的設定:
-
-| 網站 | 部署腳本 | 本機設定 | 轉導頁 | 首頁 |
-| ---- | -------- | -------- | ------ | ---- |
-| ai | `deploy_ai.sh` | `demo/site-ai.conf`(風格 `ai`、只開 `/ddd`) | http://localhost:8087/ddd?from=Qaws1 | http://localhost:8092/ai |
-| oh | `deploy_oh.sh` | `demo/site-oh.conf`(風格 `oh`、只開 `/cc`) | http://localhost:8088/cc?from=Qaws1 | http://localhost:8093/ohohoh |
+**1. 開站**
 
 ```bash
-# 跑測試(換成 docker-compose-oh.yml 就是測 oh)
-docker compose -f docker-compose-ai.yml --profile test down
-docker compose -f docker-compose-ai.yml --profile test up --build --force-recreate --abort-on-container-exit --exit-code-from test
-# 自己用瀏覽器看:開起來後開上面表格的轉導頁網址
-docker compose -f docker-compose-ai.yml up -d --build
-docker compose -f docker-compose-ai.yml down        # 收掉
+docker compose -f docker-compose-ai.yml up -d --build --wait
 ```
 
-- 測試內容:`tests/test_site.py`(轉頁風格對、首頁網址對、開放的路徑和底下的路徑是轉導頁、其他路徑 403、判斷程式自己的路徑開著)+ `tests/test_playwright.py`(用真的瀏覽器在這個網站的轉頁畫面走一遍保底、滑塊)。
-- 每份 compose 的 port、專案名稱都不一樣,三份可以同時開。
-- 跟線上刻意不同:首頁換成本機網址(線上的 `*.` 隨機子網域由 `docker-compose.yml` 的 8086 測);沒有 CDN(CDN 的行為由 `docker-compose.yml` 的 8084 / 8085 測)。
+等最後出現 `Container bot-gate-ai-web-1  Healthy`、回到可以打字的狀態,就開好了(`--wait` 會等判斷程式起來;沒等就開網址,判斷程式還沒好,會直接跳到首頁、看不到轉頁畫面)。網站會一直開在背景,關掉終端機也一樣,用完記得第 4 步收掉。
+
+**2. 開網址**
+
+用自己的瀏覽器(Chrome、Safari 都可以)開:
+
+| 開這個網址 | 應該看到 |
+| ---------- | -------- |
+| http://localhost:8087/ddd?from=Qaws1 | ai 的轉頁畫面(白灰長板),約 1 秒後跳到 http://localhost:8092/ai?link=…&from=Qaws1,首頁顯示收到的 `from`、`link`,沒有 `judge` |
+| http://localhost:8087/ (沒開放的路徑) | `403 Forbidden`(ai 只開 `/ddd`,oh 只開 `/cc`) |
+| http://localhost:8092/ai | 直接看假首頁(沒經過轉導頁,所以沒有 `link`) |
+
+**3. 試各種情況**(網址以 ai 為例)
+
+| 要試什麼 | 怎麼做 | 預期 |
+| -------- | ------ | ---- |
+| 假量 → 滑塊 | 開發者工具(F12)→ Application → Cookies → `http://localhost:8087` 新增 `bg_fake` = `1`,再開一次轉導頁網址 | 直接出滑塊;滑對後轉到首頁,`bg_fake` 被清掉 |
+| 擋工具 | `curl -A "GPTBot/1.2" "http://localhost:8087/ddd?from=test"` | `Access denied` |
+| 判斷程式掛掉 | `docker compose -f docker-compose-ai.yml stop sidecar` 後開轉導頁網址,測完 `docker compose -f docker-compose-ai.yml start sidecar` | 不出現轉頁畫面,直接到首頁(有原參數和 `link`,沒有 `judge`) |
+| 看判斷紀錄 | `docker compose -f docker-compose-ai.yml logs -f sidecar`(按 Ctrl+C 離開) | 每次訪問的分數和原因(見 [7.3 看 log](#73-看-log)) |
+| 不同轉導頁轉不同首頁 | 判斷程式本身那份(`docker compose up -d --build --wait`)開 http://localhost:8082/index.html?from=Qaws1 | 轉到 http://localhost:8091/(第二個首頁),`link` 是 `localhost:8082` 的連結 |
+
+**4. 收掉**
+
+```bash
+docker compose -f docker-compose-ai.yml down
+```
+
+**常見狀況**:
+
+| 狀況 | 原因 / 怎麼辦 |
+| ---- | ------------- |
+| 網址打不開(連線被拒) | 網站沒開,或剛跑完自動測試(測完會自己停)→ 照第 1 步開站 |
+| 沒看到轉頁畫面,直接到首頁 | 判斷程式還沒起來或停掉了 → 開站指令要加 `--wait`;或看 `docker compose -f docker-compose-ai.yml ps`,`sidecar` 要是 `Up` |
+| 一打開就是滑塊 | 短時間開太多次(同一段 IP 60 秒超過 60 次),或之前試假量留下 `bg_fake` cookie → 刪掉 cookie,或第 4 步收掉再第 1 步重開 |
+| 改了頁面、css 沒變 | 開站指令要有 `--build`,瀏覽器重新整理 |
+| `Network bot-gate-ai_default Error`(`was found but has incorrect label`) | 同一個網站同時被兩個視窗開站 / 收掉(例如一邊在跑自動測試),網路被另一邊建了一半 → 先 `docker compose -f docker-compose-ai.yml down`,還是一樣就 `docker network rm bot-gate-ai_default`,再重新開站 |
+
+### 5.4 其他網站設定和注意事項
+
+- ai、oh 那兩份只測「這個網站的設定」;判斷邏輯(分數、滑塊、頻率、CDN)的完整測試在 `docker-compose.yml`。三份的 port、專案名稱都不一樣,可以同時開。
+- ai、oh 跟線上刻意不同:首頁換成本機網址(線上的 `*.` 隨機子網域由 `docker-compose.yml` 的 8086 測);沒有 CDN(CDN 的行為由 `docker-compose.yml` 的 8084 / 8085 測)。
 - **改了 `deploy_xx.sh` 的 `GATE_STYLE`、`GATE_PATHS`,`demo/site-xx.conf` 要一起改。**
-- 新增網站:複製一份 `docker-compose-oh.yml`、`demo/site-oh.conf`,把 `oh`、port(轉導頁、首頁各一個,跟其他網站錯開)、`/cc`、首頁路徑換成新網站的。
-
-### 5.4 注意
-
+- 新增網站:複製一份 `docker-compose-oh.yml`、`demo/site-oh.conf`,把 `oh`、port(轉導頁、首頁各一個,跟其他網站錯開)、`/cc`、首頁路徑換成新網站的,再把它加到 5. 的表格。
 - 「真人正常通過」這條路沒辦法完全自動化(自動化瀏覽器本來就會被判可疑),上線前請用自己的手機和電腦各走一次。
 - 金鑰(`config.lua` 的 `secret`,64 碼隨機文字)寫在程式裡,拿得到程式碼的人都看得到;上線前要換一把自己的,之後定期換(`deploy.md` 步驟 3.2、第 6 節)。這把金鑰是判斷程式替驗證碼蓋章用的,跟 HTTPS 憑證無關。
 - 從本機對線上跑測試:`python tests/test_smoke.py https://go.example.com`(會打到頻率上限,接下來 1 分鐘你這段 IP 打開轉導頁都會直接是滑塊)。
@@ -397,11 +468,11 @@ docker compose -f docker-compose-ai.yml down        # 收掉
 | `nginx/bot-gate-upstream.conf`、`nginx/bot-gate.conf` | 給既有 nginx 的設定片段                                          |
 | `nginx/cdn-realip.conf` | 前面有 CDN 時從 CDN 標頭取訪客真實 IP(只填標頭名稱,不用 IP 網段;預設 Cloudflare) |
 | `demo/nginx-site.conf` | 本機測試用的 nginx 設定(轉導頁 8080 → 首頁 8090、轉導頁 8082 → 首頁 8091) |
-| `demo/site-ai.conf`、`demo/site-oh.conf` | 各網站單獨測試用的 nginx 設定(照 `deploy_ai.sh`、`deploy_oh.sh`,見 5.3) |
+| `demo/site-ai.conf`、`demo/site-oh.conf` | 各網站單獨測試用的 nginx 設定(照 `deploy_ai.sh`、`deploy_oh.sh`,見 5.) |
 | `demo/site/index.html`                                | 本機測試用的首頁,會顯示收到的參數                                |
 | `tests/`                                              | 自動測試                                                         |
 | `docker/Dockerfile`、`docker-compose.yml`             | 本機一鍵測試                                                     |
-| `docker-compose-ai.yml`、`docker-compose-oh.yml`      | 各網站單獨測試(見 5.3)                                          |
+| `docker-compose-ai.yml`、`docker-compose-oh.yml`      | 各網站單獨測試(見 5.)                                          |
 | `deploy.md`                                           | 線上部署教學                                                     |
 
 ### 7.2 常用設定(`config.lua`)

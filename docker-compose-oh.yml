@@ -1,4 +1,4 @@
-# oh 網站(deploy_oh.sh)的本機測試:只有這個網站的轉導頁,設定在 demo/site-oh.conf(說明見 README「各網站單獨測試」)
+# oh 網站(deploy_oh.sh)的本機測試:只有這個網站的轉導頁,設定在 demo/site-oh.conf(說明見 README「5. 測試說明」)
 #   web     = 一般 nginx:8088 當轉導頁(只開 /cc)、8093 當首頁
 #   sidecar = 判斷程式,跟 docker-compose.yml 同一份程式(線上所有網站共用一個判斷程式)
 #   只開站:      docker compose -f docker-compose-oh.yml up --build   → 轉導頁 http://localhost:8088/cc?from=Qaws1
